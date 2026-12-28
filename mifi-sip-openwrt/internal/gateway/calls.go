@@ -690,8 +690,9 @@ func (s *Server) ObserveCalls(snapshot e5.Snapshot) {
 // incomingFrom builds the INVITE From header for a cellular incoming
 // call. On this device sim index 0 is SIM卡2 and index 1 is SIM卡1.
 // Yak/baresip ignores the display name entirely and shows only the
-// URI user, so the card label rides on the number itself as a -SIM1 /
-// -SIM2 suffix; the display name keeps the label for clients that do
+// URI user, so the card label rides on the number itself as a
+// -SIM1 / -SIM2 suffix (verified on device: Yak shows it in full); the display
+// name keeps the label for clients that do
 // show it. Callback and SMS reply strip the suffix again before
 // dialling (stripSIMSuffix). Anonymous and unknown-sim calls carry no
 // suffix. The quoted UTF-8 display name does not affect URIUser/Tag

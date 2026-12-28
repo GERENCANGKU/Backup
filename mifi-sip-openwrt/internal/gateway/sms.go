@@ -104,15 +104,25 @@ func (s *Server) SubmitSMS(ctx context.Context, receiptID, number, text string, 
 
 var smsNumber = regexp.MustCompile(`^\+?[0-9]{3,20}$`)
 
-// stripSIMSuffix removes the -SIM1 / -SIM2 card label incomingFrom
-// appends to the caller number, so callback and SMS reply from the
-// client's history dial the bare number. Only the cellular dial/SMS
-// paths call this; internal extension names are never stripped.
+// stripSIMSuffix removes the -1 / -2 card label incomingFrom appends
+// to the caller number (and the legacy -SIM1 / -SIM2 label from older
+// history entries), so callback and SMS reply from the client's
+// history dial the bare number. Only the cellular dial/SMS paths call
+// this; internal extension names are never stripped. A real cellular
+// number never contains a hyphen, so a trailing -1 / -2 is always the
+// label; it is stripped only when the remainder is a valid number.
 func stripSIMSuffix(number string) string {
 	lower := strings.ToLower(number)
 	for _, suffix := range []string{"-sim1", "-sim2"} {
 		if strings.HasSuffix(lower, suffix) {
 			return number[:len(number)-len(suffix)]
+		}
+	}
+	for _, suffix := range []string{"-1", "-2"} {
+		if strings.HasSuffix(number, suffix) {
+			if bare := number[:len(number)-len(suffix)]; smsNumber.MatchString(bare) {
+				return bare
+			}
 		}
 	}
 	return number
