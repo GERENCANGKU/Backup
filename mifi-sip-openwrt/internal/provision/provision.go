@@ -17,6 +17,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -45,6 +46,18 @@ type Code struct {
 	PNG        string    `json:"png"`
 	Expires    time.Time `json:"expires"`
 	HTTPOrigin string    `json:"http_origin,omitempty"`
+	Yak        []YakCode `json:"yak,omitempty"`
+}
+
+// YakCode is one account's YakPhone scan-to-import QR code. The QR
+// payload is the yakphone.sip-account JSON document itself, so unlike
+// the Linphone code it carries the account password directly and does
+// not expire with the provisioning grant; treat the image as a
+// credential.
+type YakCode struct {
+	Username string `json:"username"`
+	SIM      int    `json:"sim"`
+	PNG      string `json:"png"`
 }
 
 func Default() Store { return Store{Dir: "/run/e5-sip/provision"} }
@@ -157,6 +170,18 @@ func (s Store) CreatePair(c config.Config, user, companion, origin string) (Code
 		return Code{}, ErrUnavailable
 	}
 	code.PNG = "data:image/png;base64," + base64.StdEncoding.EncodeToString(png)
+	for _, a := range accounts {
+		raw, err := yakAccountJSON(c, a)
+		if err != nil {
+			return Code{}, ErrUnavailable
+		}
+		ypng, err := qrcode.Encode(string(raw), qrcode.Medium, 320)
+		if err != nil {
+			return Code{}, ErrUnavailable
+		}
+		code.Yak = append(code.Yak, YakCode{Username: a.Username, SIM: a.SIM,
+			PNG: "data:image/png;base64," + base64.StdEncoding.EncodeToString(ypng)})
+	}
 	g := Grant{Username: accounts[0].Username, Companion: companion, Digest: sum([]byte(token)), Config: key, Expires: code.Expires}
 	err = s.locked(func() error {
 		// Only request-triggered cleanup, bounded by configured account count.
@@ -317,4 +342,84 @@ func xmlAccounts(c config.Config, accounts []config.Account) ([]byte, error) {
 		return nil, ErrUnavailable
 	}
 	return append([]byte(xml.Header), raw...), nil
+}
+
+// yakAccountJSON builds the yakphone.sip-account document YakPhone
+// imports when scanning a QR code. Server is the SIP realm and the
+// gateway address rides as the outbound proxy, matching the manual
+// Yak setup. On this device sim index 0 is SIM卡2, index 1 is SIM卡1.
+func yakAccountJSON(c config.Config, a config.Account) ([]byte, error) {
+	host, portText, err := net.SplitHostPort(c.Listen)
+	if err != nil {
+		return nil, ErrUnavailable
+	}
+	port, err := strconv.Atoi(portText)
+	if err != nil {
+		return nil, ErrUnavailable
+	}
+	if c.AdvertiseIP != "" {
+		host = c.AdvertiseIP
+	}
+	name := a.Username
+	switch a.SIM {
+	case 0:
+		name = "SIM卡2"
+	case 1:
+		name = "SIM卡1"
+	}
+	proxy := net.JoinHostPort(host, portText)
+	doc := struct {
+		Type    string `json:"type"`
+		Version int    `json:"version"`
+		Account struct {
+			Name                  string   `json:"name"`
+			Server                string   `json:"server"`
+			Port                  int      `json:"port"`
+			Transport             string   `json:"transport"`
+			Username              string   `json:"username"`
+			Password              string   `json:"password"`
+			DisplayName           string   `json:"displayName"`
+			Expires               int      `json:"expires"`
+			IsEnabled             bool     `json:"isEnabled"`
+			RandomContactUsername bool     `json:"randomContactUsername"`
+			DTMFMode              string   `json:"dtmfMode"`
+			CustomSIPHeaders      []any    `json:"customSIPHeaders"`
+			SRTPMode              string   `json:"srtpMode"`
+			DisableVideo          bool     `json:"disableVideo"`
+			EnabledAudioCodecs    []string `json:"enabledAudioCodecs"`
+			OutboundProxy         *string  `json:"outboundProxy"`
+			OutboundProxy2        *string  `json:"outboundProxy2"`
+			MediaNATMode          string   `json:"mediaNATMode"`
+			STUNServer            *string  `json:"stunServer"`
+			TURNServer            *string  `json:"turnServer"`
+			TURNUsername          *string  `json:"turnUsername"`
+			TURNPassword          *string  `json:"turnPassword"`
+			ForceRelayOnWiFi      bool     `json:"forceRelayOnWifi"`
+			CallerIDMode          string   `json:"callerIDMode"`
+			CallerIDHeader        string   `json:"callerIDHeader"`
+			PreferredIdentity     *string  `json:"preferredIdentity"`
+			ClientCertPEM         *string  `json:"clientCertPEM"`
+			CACertPEM             *string  `json:"caCertPEM"`
+		} `json:"account"`
+	}{Type: "yakphone.sip-account", Version: 1}
+	acct := &doc.Account
+	acct.Name = name
+	acct.Server = c.Realm
+	acct.Port = port
+	acct.Transport = "UDP"
+	acct.Username = a.Username
+	acct.Password = a.Password
+	acct.DisplayName = name
+	acct.Expires = 300
+	acct.IsEnabled = true
+	acct.DTMFMode = "auto"
+	acct.CustomSIPHeaders = []any{}
+	acct.SRTPMode = "none"
+	acct.DisableVideo = true
+	acct.EnabledAudioCodecs = []string{"PCMU"}
+	acct.OutboundProxy = &proxy
+	acct.MediaNATMode = "auto"
+	acct.CallerIDMode = "default"
+	acct.CallerIDHeader = "p_preferred_identity"
+	return json.Marshal(doc)
 }

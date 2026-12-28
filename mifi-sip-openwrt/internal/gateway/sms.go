@@ -104,6 +104,20 @@ func (s *Server) SubmitSMS(ctx context.Context, receiptID, number, text string, 
 
 var smsNumber = regexp.MustCompile(`^\+?[0-9]{3,20}$`)
 
+// stripSIMSuffix removes the -SIM1 / -SIM2 card label incomingFrom
+// appends to the caller number, so callback and SMS reply from the
+// client's history dial the bare number. Only the cellular dial/SMS
+// paths call this; internal extension names are never stripped.
+func stripSIMSuffix(number string) string {
+	lower := strings.ToLower(number)
+	for _, suffix := range []string{"-sim1", "-sim2"} {
+		if strings.HasSuffix(lower, suffix) {
+			return number[:len(number)-len(suffix)]
+		}
+	}
+	return number
+}
+
 func SMSBody(m *sip.Message) (string, bool, error) {
 	kind, _, err := mime.ParseMediaType(m.Get("Content-Type"))
 	if err != nil {
@@ -155,6 +169,7 @@ func (s *Server) messageLocked(m *sip.Message, endpoint, transport, key string) 
 		return s.reply(m, 415, "Unsupported Media Type", endpoint)
 	}
 	number, err := url.PathUnescape(sip.URIUser(m.RequestURI))
+	number = stripSIMSuffix(number)
 	if err != nil || !smsNumber.MatchString(number) {
 		return s.reply(m, 400, "Invalid SMS destination", endpoint)
 	}

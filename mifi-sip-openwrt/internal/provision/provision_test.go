@@ -3,6 +3,7 @@ package provision
 import (
 	"bytes"
 	"encoding/base64"
+	"encoding/json"
 	"encoding/xml"
 	"image/png"
 	"net/url"
@@ -192,5 +193,73 @@ func TestConcurrentCodesRemainBoundedAndSymlinkDirectoryRejected(t *testing.T) {
 	os.Symlink(s.Dir, bad.Dir)
 	if _, e := bad.Create(c, "phone", "http://router.lan"); e == nil {
 		t.Fatal("followed grant directory symlink")
+	}
+}
+
+func TestYakAccountJSONAndQR(t *testing.T) {
+	s, c, _ := fixture(t) // account phone, SIM 1, listen 192.168.9.1:5060, realm e5.local
+	raw, err := yakAccountJSON(c, c.Accounts[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc struct {
+		Type    string         `json:"type"`
+		Version int            `json:"version"`
+		Account map[string]any `json:"account"`
+	}
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		t.Fatal(err)
+	}
+	if doc.Type != "yakphone.sip-account" || doc.Version != 1 {
+		t.Fatal("bad yak document header", string(raw))
+	}
+	want := map[string]any{
+		"name": "SIM卡1", "displayName": "SIM卡1", "server": "e5.local",
+		"port": float64(5060), "transport": "UDP", "username": "phone",
+		"password": c.Accounts[0].Password, "expires": float64(300),
+		"isEnabled": true, "randomContactUsername": false, "dtmfMode": "auto",
+		"srtpMode": "none", "disableVideo": true,
+		"outboundProxy": "192.168.9.1:5060", "outboundProxy2": nil,
+		"mediaNATMode": "auto", "stunServer": nil, "turnServer": nil,
+		"forceRelayOnWifi": false, "callerIDMode": "default",
+		"callerIDHeader": "p_preferred_identity", "preferredIdentity": nil,
+		"clientCertPEM": nil, "caCertPEM": nil,
+	}
+	for k, v := range want {
+		if doc.Account[k] != v {
+			t.Fatalf("yak account %s = %v, want %v", k, doc.Account[k], v)
+		}
+	}
+	if codecs, ok := doc.Account["enabledAudioCodecs"].([]any); !ok || len(codecs) != 1 || codecs[0] != "PCMU" {
+		t.Fatal("yak codecs mismatch", doc.Account["enabledAudioCodecs"])
+	}
+	if headers, ok := doc.Account["customSIPHeaders"].([]any); !ok || len(headers) != 0 {
+		t.Fatal("yak custom headers mismatch", doc.Account["customSIPHeaders"])
+	}
+	// SIM 0 is the physical SIM卡2.
+	other := c.Accounts[0]
+	other.SIM = 0
+	raw, err = yakAccountJSON(c, other)
+	if err != nil || !strings.Contains(string(raw), `"name":"SIM卡2"`) {
+		t.Fatal("sim0 yak name mismatch", string(raw), err)
+	}
+	// CreatePair carries one Yak QR per selected account.
+	c.Accounts = append(c.Accounts, config.Account{Username: "phone2", Password: "second-password", Enabled: true, SIM: 0, Incoming: true})
+	code, err := s.CreatePair(c, "phone", "phone2", "http://router.lan")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(code.Yak) != 2 || code.Yak[0].Username != "phone" || code.Yak[0].SIM != 1 || code.Yak[1].Username != "phone2" || code.Yak[1].SIM != 0 {
+		t.Fatal("yak codes mismatch", code.Yak)
+	}
+	for _, y := range code.Yak {
+		pngData, e := base64.StdEncoding.DecodeString(strings.TrimPrefix(y.PNG, "data:image/png;base64,"))
+		if e != nil {
+			t.Fatal(e)
+		}
+		img, e := png.Decode(bytes.NewReader(pngData))
+		if e != nil || img.Bounds().Dx() != 320 {
+			t.Fatal("yak QR image missing", e)
+		}
 	}
 }

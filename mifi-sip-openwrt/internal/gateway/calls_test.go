@@ -354,3 +354,50 @@ func TestHandsetAnswerCancelsSIPBeforeNativeAudioIsReady(t *testing.T) {
 		t.Fatal("unexpected PCM state", stream.started, stream.closed)
 	}
 }
+
+func TestIncomingFromCarriesSIMLabel(t *testing.T) {
+	// Device mapping: sim index 0 is the physical SIM卡2, index 1 is SIM卡1.
+	cases := []struct {
+		number string
+		sim    int
+		want   string
+	}{
+		{"123456789", 0, `"SIM卡2" <sip:123456789-SIM2@e5.local>;tag=abc`},
+		{"123456789", 1, `"SIM卡1" <sip:123456789-SIM1@e5.local>;tag=abc`},
+		{"+86123456789", 1, `"SIM卡1" <sip:+86123456789-SIM1@e5.local>;tag=abc`},
+		{"anonymous", 1, `"SIM卡1" <sip:anonymous@e5.local>;tag=abc`},
+		{"123456789", 7, `<sip:123456789@e5.local>;tag=abc`},
+	}
+	for _, c := range cases {
+		got := incomingFrom(c.number, "e5.local", "abc", c.sim)
+		if got != c.want {
+			t.Fatalf("incomingFrom(%q, sim=%d) = %q, want %q", c.number, c.sim, got, c.want)
+		}
+		// Callback from history dials the URI user; stripping the card
+		// suffix must recover the bare number.
+		if user := stripSIMSuffix(sip.URIUser(got)); user != c.number {
+			t.Fatalf("stripSIMSuffix(URIUser(%q)) = %q, want %q", got, user, c.number)
+		}
+		if tag := sip.Tag(got); tag != "abc" {
+			t.Fatalf("Tag(%q) = %q, want abc", got, tag)
+		}
+	}
+}
+
+func TestStripSIMSuffix(t *testing.T) {
+	cases := map[string]string{
+		"123456789-SIM1":    "123456789",
+		"123456789-SIM2":    "123456789",
+		"123456789-sim1":    "123456789",
+		"+86123456789-Sim2": "+86123456789",
+		"123456789":         "123456789",
+		"123456789-SIM3":    "123456789-SIM3",
+		"sim1":              "sim1",
+		"anonymous":         "anonymous",
+	}
+	for in, want := range cases {
+		if got := stripSIMSuffix(in); got != want {
+			t.Fatalf("stripSIMSuffix(%q) = %q, want %q", in, got, want)
+		}
+	}
+}

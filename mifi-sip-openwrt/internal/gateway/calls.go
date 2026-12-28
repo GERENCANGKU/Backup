@@ -222,6 +222,7 @@ func (s *Server) inviteLocked(m *sip.Message, endpoint, transport, key string) *
 		return s.reply(m, 503, "Call audio not ready", endpoint)
 	}
 	number, err := url.PathUnescape(sip.URIUser(m.RequestURI))
+	number = stripSIMSuffix(number)
 	if err != nil || !smsNumber.MatchString(number) {
 		return s.reply(m, 484, "Invalid Number", endpoint)
 	}
@@ -685,6 +686,32 @@ func (s *Server) ObserveCalls(snapshot e5.Snapshot) {
 		}
 	}
 }
+
+// incomingFrom builds the INVITE From header for a cellular incoming
+// call. On this device sim index 0 is SIM卡2 and index 1 is SIM卡1.
+// Yak/baresip ignores the display name entirely and shows only the
+// URI user, so the card label rides on the number itself as a -SIM1 /
+// -SIM2 suffix; the display name keeps the label for clients that do
+// show it. Callback and SMS reply strip the suffix again before
+// dialling (stripSIMSuffix). Anonymous and unknown-sim calls carry no
+// suffix. The quoted UTF-8 display name does not affect URIUser/Tag
+// parsing, which key off the angle-bracket URI and ;tag=.
+func incomingFrom(number, host, tag string, sim int) string {
+	label, suffix := "", ""
+	switch sim {
+	case 0:
+		label, suffix = "SIM卡2", "-SIM2"
+	case 1:
+		label, suffix = "SIM卡1", "-SIM1"
+	}
+	if label == "" {
+		return fmt.Sprintf("<sip:%s@%s>;tag=%s", number, host, tag)
+	}
+	if number == "anonymous" {
+		suffix = ""
+	}
+	return fmt.Sprintf("\"%s\" <sip:%s%s@%s>;tag=%s", label, number, suffix, host, tag)
+}
 func (s *Server) offerIncoming(d *dialog, number string) {
 	host, _, _ := net.SplitHostPort(d.endpoint)
 	stream, err := s.Media.Reserve(d.ctx, d.sim, net.ParseIP(host))
@@ -707,7 +734,7 @@ func (s *Server) offerIncoming(d *dialog, number string) {
 	m := &sip.Message{Method: "INVITE", RequestURI: d.target, Body: media.SDP(s.mediaIP(), stream.Port(), 101)}
 	m.Add("Via", s.via(d.transport, randomID()))
 	m.Add("Max-Forwards", "70")
-	m.Add("From", fmt.Sprintf("<sip:%s@%s>;tag=%s", number, s.sipAddress(), d.localTag))
+	m.Add("From", incomingFrom(number, s.sipAddress(), d.localTag, d.sim))
 	m.Add("To", fmt.Sprintf("<sip:%s@%s>", d.username, s.sipAddress()))
 	m.Add("Call-ID", d.id)
 	m.Add("CSeq", "1 INVITE")

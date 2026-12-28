@@ -188,6 +188,17 @@ return view.extend({
                     E('div',{class:'e5sip-qr-column'},[E('img',{class:'e5sip-qr',src:code.png,alt:_('Linphone binding QR code'),width:320,height:320}),E('div',{class:'e5sip-qr-meta'},[self.binding.note,E('a',{class:'e5sip-qr-save',href:code.png,download:'linphone-binding.png'},_('Save QR image'))])]),
                     E('div',{class:'e5sip-bind-guide'},[E('h3',{},_('Scan to bind')),E('ol',{},[E('li',{},_('Connect the phone to this device Wi-Fi or the same LAN.')),E('li',{},_('In Linphone, open the QR scanner or Provisioning Link.')),E('li',{},_('Import this configuration and wait for the account to register.'))])])
                 ]),
+                (code.yak && code.yak.length) ? E('div',{class:'e5sip-bind-yak'},[
+                    E('h3',{},'Yak 扫码绑定'),
+                    E('p',{class:'e5sip-muted'},'在 Yak 添加账号里扫码导入，一张卡一个码。二维码里含账号密码，不要发给别人。'),
+                    E('div',{class:'e5sip-yak-codes'},code.yak.map(function(y){
+                        var label=y.sim===1 ? 'SIM卡1' : y.sim===0 ? 'SIM卡2' : y.username;
+                        return E('div',{class:'e5sip-qr-column'},[
+                            E('img',{class:'e5sip-qr',src:y.png,alt:'Yak '+label,width:320,height:320}),
+                            E('div',{class:'e5sip-qr-meta'},[E('strong',{},label+' · '+y.username),E('a',{class:'e5sip-qr-save',href:y.png,download:'yak-'+label+'.png'},_('Save QR image'))])
+                        ]);
+                    }))
+                ]) : '',
                 E('div',{class:'e5sip-bind-link'},[E('div',{class:'e5sip-bind-link-title'},[E('label',{class:'e5sip-label',for:'e5sip-provision-link'},_('Provisioning link')),origins.length>1?transport:'']),E('div',{class:'e5sip-copy-row'},[link,button(_('Copy link'),function(){return self.copy(code.url);})]),E('small',{class:'e5sip-muted'},downloadOrigin.indexOf('http:')===0?_('HTTP sends account credentials without encryption. Use only on a trusted LAN.'):origins.length>1?_('If Linphone rejects the device certificate, select HTTP on a trusted LAN.'):_('On the same phone, copy this link into Linphone Provisioning Link.'))]),
                 E('details',{class:'e5sip-bind-details'},[E('summary',{},_('Binding details')),E('p',{},_('This code grants calls and SMS access to the selected accounts. Importing remote configuration can replace existing Linphone accounts and credentials. Share it only with the intended client.')),E('p',{},_('Generating another code invalidates this one. Closing this window does not revoke it.'))])
             ]),E('div',{class:'e5sip-dialog-footer e5sip-bind-footer'},[
