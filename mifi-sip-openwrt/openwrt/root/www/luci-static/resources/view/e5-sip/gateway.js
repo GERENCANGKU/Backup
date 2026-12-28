@@ -165,33 +165,28 @@ return view.extend({
     bindAccount:function(account,companion,downloadOrigin) {
         var self=this,explicitOrigin=!!downloadOrigin;companion=companion||'';downloadOrigin=downloadOrigin||window.location.origin;
         function httpOrigin(code){try{var candidate=new URL(code.http_origin);if(candidate.protocol==='http:'&&candidate.hostname===new URL(window.location.origin).hostname&&!candidate.username&&!candidate.password)return candidate.origin;}catch(e){}return '';}
-        var others=(this.cfg.accounts||[]).filter(function(a){return a.enabled&&a.sim!==account.sim;});
+        if(!companion){var other=(this.cfg.accounts||[]).filter(function(a){return a.enabled&&a.sim!==account.sim;})[0];if(other)companion=other.username;}
         return this.busy(_('Generating binding code…'),function(){return methods.provision(account.username,downloadOrigin,companion).then(function(code){
             var preferred=httpOrigin(code);
             if(!explicitOrigin&&downloadOrigin.indexOf('https:')===0&&preferred){downloadOrigin=preferred;return methods.provision(account.username,downloadOrigin,companion);}
             return code;
         });}).then(function(code){
             var link=input('text',code.url,{readonly:true,'aria-label':_('Provisioning link')});
-            var paired=E('select',{'aria-label':_('Also bind another slot')},[E('option',{value:''},_('Only this account'))].concat(others.map(function(a){return E('option',{value:a.username},self.accountLabel(a.sim)+' · '+a.username);})));paired.value=companion;
-            paired.addEventListener('change',function(){return self.bindAccount(account,paired.value,downloadOrigin);});
             var origins=[window.location.origin];
             var fallback=httpOrigin(code);if(fallback&&fallback!==origins[0])origins.push(fallback);
             var transport=E('select',{'aria-label':_('Download transport'),title:_('Download transport')},origins.map(function(origin){return E('option',{value:origin},origin.indexOf('https:')===0?_('HTTPS (encrypted)'):_('HTTP (trusted LAN)'));}));transport.value=downloadOrigin;
             transport.addEventListener('change',function(){return self.bindAccount(account,companion,transport.value);});
             self.binding={expires:Date.parse(code.expires),note:E('p',{class:'e5sip-muted',role:'status'})};self.updateBinding();
             var dialog=showModal('扫码绑定',[E('div',{class:'e5sip-bind'},[
-                E('section',{class:'e5sip-bind-accounts'},[
-                    E('div',{class:'e5sip-bind-account-title'},[E('strong',{},account.username),badge(self.accountLabel(account.sim))]),
-                    others.length?field(_('Also bind another slot'),paired,_('Choose both accounts, then scan this code once to register both slots.')):E('p',{class:'e5sip-muted'},_('Create an enabled account for the other slot to bind both slots.'))
+                E('section',{class:'e5sip-bind-section'},[
+                    E('h3',{class:'e5sip-bind-section-title'},'Linphone 扫码绑定（一个码绑定两张卡）'),
+                    E('div',{class:'e5sip-bind-guide'},[E('ol',{},[E('li',{},_('Connect the phone to this device Wi-Fi or the same LAN.')),E('li',{},_('In Linphone, open the QR scanner or Provisioning Link.')),E('li',{},_('Import this configuration and wait for the account to register.'))])]),
+                    E('div',{class:'e5sip-bind-codes'},[E('div',{class:'e5sip-qr-column'},[E('img',{class:'e5sip-qr',src:code.png,alt:_('Linphone binding QR code'),width:320,height:320}),E('div',{class:'e5sip-qr-meta'},[self.binding.note,E('a',{class:'e5sip-qr-save',href:code.png,download:'linphone-binding.png'},_('Save QR image'))])])])
                 ]),
-                E('div',{class:'e5sip-bind-main'},[
-                    E('div',{class:'e5sip-qr-column'},[E('img',{class:'e5sip-qr',src:code.png,alt:_('Linphone binding QR code'),width:320,height:320}),E('div',{class:'e5sip-qr-meta'},[self.binding.note,E('a',{class:'e5sip-qr-save',href:code.png,download:'linphone-binding.png'},_('Save QR image'))])]),
-                    E('div',{class:'e5sip-bind-guide'},[E('h3',{},'Linphone 扫码绑定'),E('ol',{},[E('li',{},_('Connect the phone to this device Wi-Fi or the same LAN.')),E('li',{},_('In Linphone, open the QR scanner or Provisioning Link.')),E('li',{},_('Import this configuration and wait for the account to register.'))])])
-                ]),
-                (code.yak && code.yak.length) ? E('div',{class:'e5sip-bind-yak'},[
-                    E('h3',{},'Yak 扫码绑定'),
-                    E('p',{class:'e5sip-muted'},'在 Yak 添加账号里扫码导入，一张卡一个码。二维码里含账号密码，不要发给别人。'),
-                    E('div',{class:'e5sip-yak-codes'},code.yak.map(function(y){
+                (code.yak && code.yak.length) ? E('section',{class:'e5sip-bind-section'},[
+                    E('h3',{class:'e5sip-bind-section-title'},'Yak 扫码绑定（一张卡一个码）'),
+                    E('div',{class:'e5sip-bind-guide'},[E('p',{class:'e5sip-bind-note'},'在 Yak 添加账号里扫码导入，一张卡一个码。二维码里含账号密码，不要发给别人。')]),
+                    E('div',{class:'e5sip-bind-codes'},code.yak.slice().sort(function(a,b){return b.sim-a.sim;}).map(function(y){
                         var label=y.sim===1 ? 'SIM卡1' : y.sim===0 ? 'SIM卡2' : y.username;
                         return E('div',{class:'e5sip-qr-column'},[
                             E('img',{class:'e5sip-qr',src:y.png,alt:'Yak '+label,width:320,height:320}),
