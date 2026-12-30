@@ -20,6 +20,7 @@ import (
 	"github.com/kanoqwq/e5-sip-gateway/internal/gateway"
 	"github.com/kanoqwq/e5-sip-gateway/internal/platform"
 	"github.com/kanoqwq/e5-sip-gateway/internal/provision"
+	"github.com/kanoqwq/e5-sip-gateway/internal/yak"
 )
 
 type Runtime struct {
@@ -45,6 +46,14 @@ type Service struct {
 	Action                 func(context.Context, string) error
 	Boot                   func(context.Context, bool) error
 	Provision              *provision.Store
+	DetectPlatform         func() platform.Runtime
+}
+
+func (s Service) runtime() platform.Runtime {
+	if s.DetectPlatform != nil {
+		return s.DetectPlatform()
+	}
+	return platform.Detect()
 }
 
 // SystemBoot synchronizes the saved enable choice with rc.common. It changes
@@ -96,7 +105,9 @@ func Publish(path string, s *gateway.Server, running bool) error {
 }
 func (s Service) Status() map[string]any {
 	now := time.Now()
+	runtime := s.runtime()
 	result := map[string]any{"running": false, "audio_ready": false, "audio_reason": "media_backend_not_validated", "registrations": []gateway.Registration{}, "server_time": now.UTC().Format(time.RFC3339Nano)}
+	result["e5_receiver_mute_supported"] = runtime.E5
 	if raw, err := os.ReadFile(s.StatusPath); err == nil {
 		var r Runtime
 		if json.Unmarshal(raw, &r) == nil && time.Since(r.Updated) < 90*time.Second && time.Until(r.Updated) < 5*time.Second {
@@ -111,7 +122,7 @@ func (s Service) Status() map[string]any {
 			result["sms"] = r.SMS
 			result["backend"] = r.Backend
 			result["media_trial"] = r.MediaTrial
-			if platform.Detect().NativeOwner() {
+			if runtime.NativeOwner() {
 				result["voice_ready"] = r.VoiceReady
 				result["calls"] = r.Calls
 			}
@@ -130,7 +141,7 @@ func (s Service) Status() map[string]any {
 		return result
 	}
 	result["enabled"] = cfg.Enabled
-	if platform.Detect().NativeOwner() {
+	if runtime.NativeOwner() {
 		if _, ok := result["voice_ready"]; !ok {
 			result["voice_ready"] = false
 			result["calls"] = []map[string]any{}
@@ -177,6 +188,53 @@ func (s Service) Invoke(method string, raw json.RawMessage) (any, error) {
 	}
 	if method == "config" {
 		return cfg.Redacted(), nil
+	}
+	if method == "yak_qr" {
+		var request struct{ Username, Transport string }
+		if json.Unmarshal(raw, &request) != nil || request.Username == "" {
+			return nil, errors.New("invalid_request")
+		}
+		png, err := yak.BindingQR(cfg, request.Username, request.Transport)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]string{"png": png}, nil
+	}
+	if method == "yak_settings" {
+		type row struct {
+			Username string `json:"username"`
+			Slot     int    `json:"slot"`
+			Enabled  bool   `json:"enabled"`
+			TokenSet bool   `json:"token_set"`
+			Incoming bool   `json:"incoming"`
+			Mode     string `json:"mode"`
+			URL      string `json:"url"`
+			KeySet   bool   `json:"key_set"`
+			Ready    bool   `json:"ready"`
+		}
+		rows := make([]row, 0, len(cfg.Accounts))
+		for _, account := range cfg.Accounts {
+			push := cfg.YakPush[account.Username]
+			rows = append(rows, row{
+				Username: account.Username, Slot: account.SIM, Enabled: push.Enabled,
+				TokenSet: push.Token != "", Incoming: account.Enabled && account.Incoming,
+				Mode: push.Provider(), URL: push.URL, KeySet: push.APIKey != "", Ready: push.Ready(),
+			})
+		}
+		return map[string]any{"accounts": rows}, nil
+	}
+	if method == "yak_test" {
+		var request struct{ Username string }
+		if json.Unmarshal(raw, &request) != nil || request.Username == "" {
+			return nil, errors.New("invalid_request")
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 9*time.Second)
+		defer cancel()
+		provider, err := yak.Send(ctx, cfg.YakPush[request.Username])
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"ok": true, "provider": provider}, nil
 	}
 	if method == "addresses" {
 		interfaces, err := net.Interfaces()
@@ -265,15 +323,81 @@ func (s Service) Invoke(method string, raw json.RawMessage) (any, error) {
 	result := map[string]any{"ok": true, "restart_required": method == "save"}
 	oldEnabled := cfg.Enabled
 	switch method {
+	case "yak_save":
+		var request struct {
+			Username string
+			Enabled  bool
+			Token    string
+			Remove   bool
+			Mode     string
+			URL      *string
+			APIKey   string `json:"api_key"`
+		}
+		if json.Unmarshal(raw, &request) != nil || request.Username == "" {
+			return nil, errors.New("invalid_request")
+		}
+		found := false
+		for _, account := range cfg.Accounts {
+			if account.Username == request.Username {
+				found = true
+				break
+			}
+		}
+		if !found {
+			return nil, errors.New("account_not_found")
+		}
+		push := cfg.YakPush[request.Username]
+		if request.Remove {
+			delete(cfg.YakPush, request.Username)
+			return result, config.Save(s.ConfigPath, cfg)
+		}
+		if request.Mode != "" {
+			push.Mode = request.Mode
+		}
+		if token := strings.TrimSpace(request.Token); token != "" {
+			push.Token = token
+		}
+		if request.URL != nil {
+			address := strings.TrimSpace(*request.URL)
+			if address != "" {
+				origin, err := config.YakServerOrigin(address)
+				if err != nil {
+					return nil, err
+				}
+				address = origin
+			}
+			if address != push.URL {
+				push.APIKey = ""
+			}
+			push.URL = address
+		}
+		if key := strings.TrimSpace(request.APIKey); key != "" {
+			push.APIKey = key
+		}
+		push.Enabled = request.Enabled
+		if cfg.YakPush == nil {
+			cfg.YakPush = make(map[string]config.YakPush)
+		}
+		cfg.YakPush[request.Username] = push
+		return result, config.Save(s.ConfigPath, cfg)
 	case "save":
 		var request struct {
-			Enabled     bool   `json:"enabled"`
-			Listen      string `json:"listen"`
-			Realm       string `json:"realm"`
-			AdvertiseIP string `json:"advertise_ip"`
+			Enabled        bool   `json:"enabled"`
+			Listen         string `json:"listen"`
+			Realm          string `json:"realm"`
+			AdvertiseIP    string `json:"advertise_ip"`
+			MuteE5Receiver *bool  `json:"mute_e5_receiver"`
 		}
 		if json.Unmarshal(raw, &request) != nil {
 			return nil, errors.New("invalid_request")
+		}
+		result["restart_required"] = cfg.Enabled != request.Enabled || cfg.Listen != request.Listen ||
+			cfg.Realm != request.Realm || cfg.AdvertiseIP != request.AdvertiseIP
+		if request.MuteE5Receiver != nil {
+			if !s.runtime().E5 && *request.MuteE5Receiver {
+				return nil, errors.New("invalid_request")
+			}
+			cfg.MuteE5Receiver = *request.MuteE5Receiver
 		}
 		cfg.Enabled = request.Enabled
 		cfg.Listen = request.Listen
@@ -288,6 +412,9 @@ func (s Service) Invoke(method string, raw json.RawMessage) (any, error) {
 		for i, old := range cfg.Accounts {
 			if old.Username == a.Username {
 				found = i
+				if old.SIM != a.SIM || !a.Enabled {
+					delete(cfg.YakPush, a.Username)
+				}
 				if a.Password == "" {
 					a.Password = old.Password
 				}
@@ -320,6 +447,7 @@ func (s Service) Invoke(method string, raw json.RawMessage) (any, error) {
 			}
 		}
 		cfg.Accounts = accounts
+		delete(cfg.YakPush, request.Username)
 	case "rotate":
 		var request struct{ Username string }
 		if json.Unmarshal(raw, &request) != nil || request.Username == "" {

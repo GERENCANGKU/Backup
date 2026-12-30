@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"github.com/kanoqwq/e5-sip-gateway/internal/config"
 	"github.com/kanoqwq/e5-sip-gateway/internal/gateway"
+	"github.com/kanoqwq/e5-sip-gateway/internal/platform"
 	"github.com/kanoqwq/e5-sip-gateway/internal/provision"
 	"net"
 	"net/url"
@@ -14,6 +15,94 @@ import (
 	"testing"
 	"time"
 )
+
+func TestYakPushTokenIsWriteOnly(t *testing.T) {
+	service := Service{ConfigPath: filepath.Join(t.TempDir(), "config.json")}
+	cfg := config.Default()
+	cfg.Accounts = []config.Account{{Username: "phone", Password: "fixture-password", Enabled: true, Incoming: true, SIM: 1}}
+	if err := config.Save(service.ConfigPath, cfg); err != nil {
+		t.Fatal(err)
+	}
+	invoke := func(method string, params map[string]any) []byte {
+		t.Helper()
+		raw, _ := json.Marshal(params)
+		result, err := service.Invoke(method, raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, _ := json.Marshal(result)
+		return body
+	}
+	token := strings.Repeat("a", 64)
+	invoke("yak_save", map[string]any{"username": "phone", "enabled": true, "token": token})
+	for _, method := range []string{"yak_settings", "config"} {
+		if strings.Contains(string(invoke(method, nil)), token) {
+			t.Fatalf("%s exposed the Yak push token", method)
+		}
+	}
+	invoke("yak_save", map[string]any{"username": "phone", "enabled": false})
+	cfg, err := config.Load(service.ConfigPath)
+	if err != nil || cfg.YakPush["phone"] != (config.YakPush{Token: token}) {
+		t.Fatalf("disabling push did not retain the saved token: %v", err)
+	}
+	invoke("yak_save", map[string]any{"username": "phone", "remove": true})
+	if status := string(invoke("yak_settings", nil)); !strings.Contains(status, `"token_set":false`) {
+		t.Fatalf("removed token still marked as saved: %s", status)
+	}
+	key := strings.Repeat("b", 64)
+	invoke("yak_save", map[string]any{
+		"username": "phone", "enabled": true, "mode": config.YakSelfHosted,
+		"url": "http://127.0.0.1:8787/", "api_key": key,
+	})
+	status := string(invoke("yak_settings", nil))
+	if !strings.Contains(status, `"key_set":true`) || !strings.Contains(status, `"ready":true`) || strings.Contains(status, key) {
+		t.Fatal("self-hosted settings did not report credential readiness safely")
+	}
+	raw := json.RawMessage(`{"username":"phone","enabled":true,"mode":"self_hosted","url":"https://push.example.test"}`)
+	if _, err := service.Invoke("yak_save", raw); err == nil {
+		t.Fatal("changed self-hosted origin silently reused a key")
+	}
+	cfg, err = config.Load(service.ConfigPath)
+	if err != nil || cfg.YakPush["phone"].URL != "http://127.0.0.1:8787" {
+		t.Fatal("failed origin change replaced working settings")
+	}
+}
+
+func TestReceiverMuteSettingIsPersistedOnlyOnE5(t *testing.T) {
+	dir := t.TempDir()
+	store := provision.Store{Dir: filepath.Join(dir, "grants")}
+	runtime := platform.Runtime{}
+	service := Service{ConfigPath: filepath.Join(dir, "config.json"), Provision: &store,
+		DetectPlatform: func() platform.Runtime { return runtime }}
+	cfg := config.Default()
+	if err := config.Save(service.ConfigPath, cfg); err != nil {
+		t.Fatal(err)
+	}
+	params := map[string]any{"enabled": cfg.Enabled, "listen": cfg.Listen, "realm": cfg.Realm, "mute_e5_receiver": true}
+	save := func() (any, error) {
+		raw, _ := json.Marshal(params)
+		return service.Invoke("save", raw)
+	}
+	if _, err := save(); err == nil || service.Status()["e5_receiver_mute_supported"] != false {
+		t.Fatal("unrecognized firmware must not advertise or enable receiver mute", err)
+	}
+	runtime.E5 = true
+	result, err := save()
+	if err != nil || result.(map[string]any)["restart_required"] != false {
+		t.Fatal("receiver-only save should apply without restart", result, err)
+	}
+	saved, err := config.Load(service.ConfigPath)
+	if err != nil || !saved.MuteE5Receiver || service.Status()["e5_receiver_mute_supported"] != true {
+		t.Fatal("confirmed E5 must save and advertise the setting", err)
+	}
+	delete(params, "mute_e5_receiver")
+	if _, err := save(); err != nil {
+		t.Fatal(err)
+	}
+	if saved, err = config.Load(service.ConfigPath); err != nil || !saved.MuteE5Receiver {
+		t.Fatal("legacy save must preserve the setting", err)
+	}
+}
 
 func TestStatusUsesDeviceClockToFilterRegistrationExpiry(t *testing.T) {
 	dir := t.TempDir()

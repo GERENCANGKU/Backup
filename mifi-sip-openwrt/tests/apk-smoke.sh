@@ -17,6 +17,7 @@ test -s /usr/lib/e5-sip/pro-audio/BUILD.json
 test -s /usr/lib/e5-sip/mu300-audio/BUILD.json
 test -s /usr/lib/e5-sip/mu300-audio/agdsp.bin
 test -s /usr/libexec/e5-sip-mu300-audio
+test -s /usr/libexec/e5-sip-receiver.py
 python3 -c 'import fcntl, hashlib, json, pathlib, struct, subprocess'
 test -s /usr/share/e5-sip/BUILD.json
 test ! -e /BUILD.json

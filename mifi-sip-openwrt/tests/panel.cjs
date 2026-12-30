@@ -18,7 +18,7 @@ const E=(tag,attrs,children)=>new Element(tag,attrs,children);
 const walk=node=>node instanceof Element?[node,...node.children.flatMap(walk)]:[];
 const text=node=>node instanceof Element?node.children.map(text).join(''):String(node??'');
 const nodes=(node,tag)=>walk(node).filter(n=>n.tag===tag);
-const click=(node,label)=>{const b=nodes(node,'button').find(n=>text(n)===label);assert.ok(b,'Missing button: '+label);assert.ok(!b.disabled,'Disabled button: '+label);b.dispatch('click');};
+const click=(node,label)=>{const b=nodes(node,'button').find(n=>text(n)===label||n.attrs['aria-label']===label);assert.ok(b,'Missing button: '+label);assert.ok(!b.disabled,'Disabled button: '+label);b.dispatch('click');};
 const clone=value=>JSON.parse(JSON.stringify(value));
 const settle=async()=>{for(let i=0;i<12;i++)await new Promise(resolve=>setImmediate(resolve));};
 function fixture(){
@@ -29,12 +29,20 @@ function fixture(){
  const rpc={declare:({method})=>async(...args)=>{
   f.calls.push({method,args});if(f.failures[method])throw new Error('fixture RPC failure');
   if(method==='config')return clone(f.cfg);if(method==='status')return clone(f.status);
+  if(method==='yak_settings')return {accounts:f.cfg.accounts.map(a=>({username:a.username,slot:a.sim,incoming:a.enabled&&a.incoming,...f.yak}))};
+  if(method==='yak_save')f.yak=args[3] ? {} : {enabled:args[1],token_set:!!args[2]||!!f.yak?.token_set,mode:args[4],url:args[5],key_set:!!args[6],ready:true};
+  if(method==='yak_qr')return {png:'data:image/png;base64,yakfixture'};
   if(method==='addresses')return {addresses:[{interface:'br-lan',address:'192.168.77.1'}]};
   if(method==='account'){let a=f.cfg.accounts.find(a=>a.username===args[0]);const fresh=!a;if(!a){a={username:args[0]};f.cfg.accounts.push(a);}Object.assign(a,{enabled:args[2],incoming:args[3],sim:args[4]});return {ok:true,...(fresh&&!args[1]?{password:'generated-fixture-password'}:{})};}
   if(method==='delete')f.cfg.accounts=f.cfg.accounts.filter(a=>a.username!==args[0]);
   if(method==='rotate')return {ok:true,password:'rotated-fixture-password'};
   if(method==='provision')return {http_origin:Object.hasOwn(f,'httpOrigin')?f.httpOrigin:'http://router.lan:8080',url:'http://router.lan/cgi-bin/e5-sip-provision?token=fixture',png:'data:image/png;base64,fixture',expires:new Date((Date.parse(f.status.server_time)||Date.now())+300000).toISOString()};
-  if(method==='save')Object.assign(f.cfg,{enabled:args[0],listen:args[1],realm:args[2],advertise_ip:args[3]});
+  if(method==='save'){
+   const restart_required=f.cfg.enabled!==args[0]||f.cfg.listen!==args[1]||f.cfg.realm!==args[2]||f.cfg.advertise_ip!==args[3];
+   Object.assign(f.cfg,{enabled:args[0],listen:args[1],realm:args[2],advertise_ip:args[3]});
+   if(args.length>4)f.cfg.mute_e5_receiver=args[4];
+   return {ok:true,restart_required};
+  }
   if(method==='service'){f.status.running=args[0]!=='stop';if(f.status.running)Object.assign(f.status,{listen:f.cfg.listen,realm:f.cfg.realm,advertise_ip:f.cfg.advertise_ip});}
   return {ok:true};
  }};
@@ -48,6 +56,18 @@ function fixture(){
 }
 (async()=>{
  const f=await fixture().render(),p=f.panel;
+ assert.equal(p.settingsFields.receiver,null,'Pro showed the E5 receiver setting');
+ const e5=fixture();e5.status.backend='';e5.status.e5_receiver_mute_supported=true;await e5.render();
+ assert.ok(text(e5.panel.panes.settings).includes('Mute the E5 earpiece during SIP calls'));
+ assert.equal(e5.panel.settingsFields.receiver.checked,false);
+ e5.panel.settingsFields.receiver.checked=true;
+ e5.panel.settingsFields.receiver.dispatch('change');
+ await e5.panel.refresh();
+ assert.equal(e5.panel.settingsFields.receiver.checked,true,'refresh overwrote an unsaved receiver setting');
+ await e5.panel.saveSettings(false);
+ assert.equal(e5.cfg.mute_e5_receiver,true);
+ assert.equal(e5.panel.restartRequired,false);
+ assert.equal(e5.invokeCount('service'),0);
  assert.equal(p.cards.children.length,4);assert.equal(p.accountLabel(0),'Slot 0 (IMEI1)');assert.equal(p.accountLabel(1),'Slot 1 (IMEI2)');assert.equal(p.accountLabel(2),'Unknown slot');p.backend='e5';assert.equal(p.accountLabel(1),'Slot 1 (IMEI2)');p.backend='pro';assert.ok(text(f.root).includes('Connect your first client'));assert.equal(f.polls.length,1);
  assert.ok(text(p.cards).includes('Device media profile is enabled.'));assert.ok(!text(p.cards).includes('acceptance is pending'),'ready audio retained stale trial notice');p.update({...f.status,audio_ready:false,audio_reason:'voice_pcm_endpoints_missing'});assert.ok(text(p.cards).includes('The voice playback or capture endpoint is missing.'),'trial flag hid the actual audio failure');p.update(f.status);
  click(f.root,'Clients');assert.equal(p.panes.overview.hidden,true);assert.equal(p.panes.clients.hidden,false);assert.equal(p.tabs.clients.attrs['aria-selected'],'true');
@@ -59,7 +79,20 @@ function fixture(){
  f.status.registrations=[{username:'phone',endpoint:'192.168.77.20:5000',transport:'udp',expires:new Date(Date.now()+60000).toISOString()}];await p.refresh();
  assert.ok(text(p.accounts).includes('UDP · 192.168.77.20:5000'));p.accountFilter.value='offline';p.accountFilter.dispatch('change');assert.ok(text(p.accounts).includes('No matching accounts.'));
  p.accountFilter.value='all';p.accountSearch.value='missing';p.accountSearch.dispatch('input');assert.ok(text(p.accounts).includes('No matching accounts.'));p.accountSearch.value='';p.accountSearch.dispatch('input');
- click(p.accounts,'Scan to bind');await settle();assert.deepEqual(f.calls.filter(c=>c.method==='provision').at(-1).args,['phone','http://router.lan:8080','']);assert.ok(nodes(f.modal,'img').some(n=>n.attrs.src==='data:image/png;base64,fixture'));assert.ok(text(f.modal).includes('Code expires in'));
+ assert.deepEqual(Object.keys(p.tabs),['overview','clients','settings','yak','help']);
+ click(p.accounts,'Scan to bind');assert.equal(nodes(f.modal,'button').filter(n=>n.attrs.class.includes('e5sip-client-choice')).length,2);
+ click(f.modal,'YakPhone');await settle();assert.ok(text(f.modal).includes('contains your SIP password'));assert.equal(f.invokeCount('provision'),0);
+ assert.deepEqual(f.calls.filter(c=>c.method==='yak_qr').at(-1).args,['phone','UDP']);assert.ok(nodes(f.modal,'img').some(n=>n.attrs.src==='data:image/png;base64,yakfixture'));assert.equal(nodes(f.modal,'input').filter(n=>n.attrs.type==='password').length,0);
+ const yakTransport=nodes(f.modal,'select')[0];yakTransport.value='TCP';yakTransport.dispatch('change');await settle();assert.deepEqual(f.calls.filter(c=>c.method==='yak_qr').at(-1).args,['phone','TCP']);
+ click(f.modal,'Yak push');await settle();assert.equal(p.panes.yak.hidden,false);assert.equal(nodes(p.panes.yak,'select')[0].value,'phone');
+ let yakEnabled=nodes(p.panes.yak,'input').find(n=>n.attrs.type==='checkbox');assert.equal(yakEnabled.checked,false);yakEnabled.checked=true;
+ p.yakToken.value='fixture-token';click(p.panes.yak,'Save');await settle();assert.deepEqual(f.calls.filter(c=>c.method==='yak_save').at(-1).args,['phone',true,'fixture-token',false,'hosted','','']);assert.equal(p.yakToken.value,'');
+ click(p.panes.yak,'Send test push');assert.equal(f.invokeCount('yak_test'),0);click(f.modal,'Send test push');await settle();assert.equal(f.invokeCount('yak_test'),1);
+ let yakMode=nodes(p.panes.yak,'select')[1];assert.deepEqual(nodes(yakMode,'option').map(n=>n.value),['hosted','self_hosted','fallback']);
+ yakMode.value='fallback';yakMode.dispatch('change');nodes(p.panes.yak,'input').find(n=>n.attrs.type==='text').value='http://127.0.0.1:8787';p.yakKey.value='fixture-key';
+ click(p.panes.yak,'Save');await settle();assert.deepEqual(f.calls.filter(c=>c.method==='yak_save').at(-1).args,['phone',true,'',false,'fallback','http://127.0.0.1:8787','fixture-key']);assert.equal(p.yakKey.value,'');
+ click(p.panes.yak,'Clear push settings');await settle();assert.deepEqual(f.calls.filter(c=>c.method==='yak_save').at(-1).args,['phone',false,'',true,'fallback','http://127.0.0.1:8787','']);
+ click(f.root,'Clients');click(p.accounts,'Scan to bind');click(f.modal,'Linphone');await settle();assert.deepEqual(f.calls.filter(c=>c.method==='provision').at(-1).args,['phone','http://router.lan:8080','']);assert.ok(nodes(f.modal,'img').some(n=>n.attrs.src==='data:image/png;base64,fixture'));assert.ok(text(f.modal).includes('Code expires in'));
  click(f.modal,'Copy link');await settle();assert.ok(f.copied.includes('cgi-bin/e5-sip-provision?token=fixture'));p.binding.expires=Date.now()-1000;p.updateBinding();assert.ok(text(f.modal).includes('Code expired.'));
  click(f.modal,'Generate again');await settle();assert.equal(f.invokeCount('provision'),2);click(f.modal,'Revoke code');await settle();assert.deepEqual(f.calls.filter(c=>c.method==='revoke').at(-1).args,['phone']);assert.equal(p.binding,null);
  p.cfg.accounts.push({username:'other-slot',sim:0,enabled:true,incoming:true},{username:'same-slot',sim:1,enabled:true},{username:'disabled-slot',sim:0,enabled:false});

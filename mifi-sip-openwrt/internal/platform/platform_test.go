@@ -5,6 +5,29 @@ import (
 	"testing"
 )
 
+func TestConfirmedE5RequiresFirmwareEvidence(t *testing.T) {
+	for _, fixture := range []struct {
+		files map[string]string
+		want  bool
+	}{
+		{nil, false},
+		{map[string]string{"/etc/e5/device-profile": "t551m"}, true},
+		{map[string]string{"/etc/mu300/release.json": `{"profile":"e5"}`}, true},
+		{map[string]string{"/etc/mu300/model": "f50pro"}, false},
+		{map[string]string{"/etc/mu300/release.json": `{"profile":"mu300"}`, "/proc/device-tree/compatible": "sprd,ums9620\x00"}, false},
+	} {
+		r := DetectWith(func(path string) ([]byte, error) {
+			if data, ok := fixture.files[path]; ok {
+				return []byte(data), nil
+			}
+			return nil, errors.New("not present")
+		})
+		if r.E5 != fixture.want {
+			t.Fatalf("%v: confirmed E5 = %v, want %v", fixture.files, r.E5, fixture.want)
+		}
+	}
+}
+
 func TestOnlyExplicitProModelUsesProAdapter(t *testing.T) {
 	for _, model := range []string{"u30pro", "f50pro", "mu300", "u30air", "t551m", ""} {
 		r := DetectWith(func(path string) ([]byte, error) {

@@ -22,14 +22,24 @@ type Account struct {
 	Incoming bool   `json:"incoming"`
 }
 
+type YakPush struct {
+	Enabled bool   `json:"enabled"`
+	Token   string `json:"token,omitempty"`
+	Mode    string `json:"mode,omitempty"`
+	URL     string `json:"url,omitempty"`
+	APIKey  string `json:"api_key,omitempty"`
+}
+
 type Config struct {
-	Version     int       `json:"version"`
-	Enabled     bool      `json:"enabled"`
-	Listen      string    `json:"listen"`
-	AdvertiseIP string    `json:"advertise_ip"`
-	Realm       string    `json:"realm"`
-	VoiceStatus string    `json:"voice_status"`
-	Accounts    []Account `json:"accounts"`
+	Version        int                `json:"version"`
+	Enabled        bool               `json:"enabled"`
+	Listen         string             `json:"listen"`
+	AdvertiseIP    string             `json:"advertise_ip"`
+	Realm          string             `json:"realm"`
+	VoiceStatus    string             `json:"voice_status"`
+	MuteE5Receiver bool               `json:"mute_e5_receiver,omitempty"`
+	Accounts       []Account          `json:"accounts"`
+	YakPush        map[string]YakPush `json:"yak_push,omitempty"`
 }
 
 func Default() Config {
@@ -82,6 +92,14 @@ func (c Config) Validate() error {
 		}
 		if a.SIM != 0 && a.SIM != 1 {
 			return errors.New("invalid_sim")
+		}
+	}
+	for user, push := range c.YakPush {
+		if !seen[user] {
+			return errors.New("account_not_found")
+		}
+		if err := push.Validate(); err != nil {
+			return err
 		}
 	}
 	return nil
@@ -152,6 +170,7 @@ func NewPassword() (string, error) {
 }
 
 func (c Config) Redacted() Config {
+	c.YakPush = nil
 	c.Accounts = append([]Account{}, c.Accounts...)
 	for i := range c.Accounts {
 		c.Accounts[i].Password = ""

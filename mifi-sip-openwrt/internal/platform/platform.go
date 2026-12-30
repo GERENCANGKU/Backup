@@ -8,6 +8,7 @@ import (
 )
 
 type Runtime struct {
+	E5          bool
 	Pro         bool
 	MU300       bool
 	Model       string
@@ -38,6 +39,7 @@ func DetectWith(read func(string) ([]byte, error)) Runtime {
 		_ = json.Unmarshal(raw, &release)
 	}
 	_, e5Marker := read("/etc/e5/device-profile")
+	confirmedE5 := e5Marker == nil || release.Profile == "e5"
 	_, atClient := read("/opt/mu300/bin/mu300-at")
 	_, smsClient := read("/opt/mu300/bin/mu300-sms")
 	native := release.Profile != "e5" && e5Marker != nil && (release.Profile == "mu300" || (atClient == nil && smsClient == nil))
@@ -61,7 +63,7 @@ func DetectWith(read func(string) ([]byte, error)) Runtime {
 			}
 		}
 		if model == "" && (e5Marker == nil || atClient != nil || smsClient != nil) {
-			return Runtime{VoiceStatus: "/run/e5-voice-audio/status.json"}
+			return Runtime{E5: confirmedE5, VoiceStatus: "/run/e5-voice-audio/status.json"}
 		}
 		// Known Pro family with an unknown product remains Pro; never route
 		// it to E5's ModemManager or guess a product-specific audio profile.
@@ -86,7 +88,7 @@ func DetectWith(read func(string) ([]byte, error)) Runtime {
 			return Runtime{MU300: true, Model: model, VoiceStatus: "/run/e5-sip/mu300-voice.json"}
 		}
 	}
-	return Runtime{VoiceStatus: "/run/e5-voice-audio/status.json"}
+	return Runtime{E5: confirmedE5, VoiceStatus: "/run/e5-voice-audio/status.json"}
 }
 
 func proProduct(value string) string {
