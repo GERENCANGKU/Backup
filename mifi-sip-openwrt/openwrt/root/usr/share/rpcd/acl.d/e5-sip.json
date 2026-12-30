@@ -7,7 +7,6 @@
           "status",
           "incoming_events",
           "config",
-          "yak_settings",
           "addresses",
           "mailbox_list",
           "mailbox_audio",
@@ -26,9 +25,6 @@
       "ubus": {
         "e5-sip": [
           "save",
-          "yak_save",
-          "yak_test",
-          "yak_qr",
           "account",
           "delete",
           "service",

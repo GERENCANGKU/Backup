@@ -10,6 +10,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"strings"
 )
@@ -22,24 +23,15 @@ type Account struct {
 	Incoming bool   `json:"incoming"`
 }
 
-type YakPush struct {
-	Enabled bool   `json:"enabled"`
-	Token   string `json:"token,omitempty"`
-	Mode    string `json:"mode,omitempty"`
-	URL     string `json:"url,omitempty"`
-	APIKey  string `json:"api_key,omitempty"`
-}
-
 type Config struct {
-	Version        int                `json:"version"`
-	Enabled        bool               `json:"enabled"`
-	Listen         string             `json:"listen"`
-	AdvertiseIP    string             `json:"advertise_ip"`
-	Realm          string             `json:"realm"`
-	VoiceStatus    string             `json:"voice_status"`
-	MuteE5Receiver bool               `json:"mute_e5_receiver,omitempty"`
-	Accounts       []Account          `json:"accounts"`
-	YakPush        map[string]YakPush `json:"yak_push,omitempty"`
+	Version        int       `json:"version"`
+	Enabled        bool      `json:"enabled"`
+	Listen         string    `json:"listen"`
+	AdvertiseIP    string    `json:"advertise_ip"`
+	Realm          string    `json:"realm"`
+	VoiceStatus    string    `json:"voice_status"`
+	MuteE5Receiver bool      `json:"mute_e5_receiver,omitempty"`
+	Accounts       []Account `json:"accounts"`
 }
 
 func Default() Config {
@@ -94,15 +86,52 @@ func (c Config) Validate() error {
 			return errors.New("invalid_sim")
 		}
 	}
-	for user, push := range c.YakPush {
-		if !seen[user] {
-			return errors.New("account_not_found")
-		}
-		if err := push.Validate(); err != nil {
-			return err
+	return nil
+}
+
+// Migrate removes top-level fields retired by newer releases so an
+// upgraded installation can keep its existing accounts and settings.
+func Migrate(path string) error {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	if len(raw) > 128*1024 {
+		return errors.New("invalid_config_document")
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &fields); err != nil {
+		return err
+	}
+	known := map[string]bool{}
+	typ := reflect.TypeOf(Config{})
+	for i := 0; i < typ.NumField(); i++ {
+		name := strings.Split(typ.Field(i).Tag.Get("json"), ",")[0]
+		if name != "" && name != "-" {
+			known[name] = true
 		}
 	}
-	return nil
+	changed := false
+	for name := range fields {
+		if !known[name] {
+			delete(fields, name)
+			changed = true
+		}
+	}
+	if !changed {
+		return nil
+	}
+	clean, err := json.Marshal(fields)
+	if err != nil {
+		return err
+	}
+	var cfg Config
+	decoder := json.NewDecoder(strings.NewReader(string(clean)))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&cfg); err != nil {
+		return err
+	}
+	return Save(path, cfg)
 }
 
 func Load(path string) (Config, error) {
@@ -170,7 +199,6 @@ func NewPassword() (string, error) {
 }
 
 func (c Config) Redacted() Config {
-	c.YakPush = nil
 	c.Accounts = append([]Account{}, c.Accounts...)
 	for i := range c.Accounts {
 		c.Accounts[i].Password = ""

@@ -20,7 +20,6 @@ import (
 	"github.com/kanoqwq/e5-sip-gateway/internal/gateway"
 	"github.com/kanoqwq/e5-sip-gateway/internal/platform"
 	"github.com/kanoqwq/e5-sip-gateway/internal/provision"
-	"github.com/kanoqwq/e5-sip-gateway/internal/yak"
 )
 
 type Runtime struct {
@@ -189,53 +188,6 @@ func (s Service) Invoke(method string, raw json.RawMessage) (any, error) {
 	if method == "config" {
 		return cfg.Redacted(), nil
 	}
-	if method == "yak_qr" {
-		var request struct{ Username, Transport string }
-		if json.Unmarshal(raw, &request) != nil || request.Username == "" {
-			return nil, errors.New("invalid_request")
-		}
-		png, err := yak.BindingQR(cfg, request.Username, request.Transport)
-		if err != nil {
-			return nil, err
-		}
-		return map[string]string{"png": png}, nil
-	}
-	if method == "yak_settings" {
-		type row struct {
-			Username string `json:"username"`
-			Slot     int    `json:"slot"`
-			Enabled  bool   `json:"enabled"`
-			TokenSet bool   `json:"token_set"`
-			Incoming bool   `json:"incoming"`
-			Mode     string `json:"mode"`
-			URL      string `json:"url"`
-			KeySet   bool   `json:"key_set"`
-			Ready    bool   `json:"ready"`
-		}
-		rows := make([]row, 0, len(cfg.Accounts))
-		for _, account := range cfg.Accounts {
-			push := cfg.YakPush[account.Username]
-			rows = append(rows, row{
-				Username: account.Username, Slot: account.SIM, Enabled: push.Enabled,
-				TokenSet: push.Token != "", Incoming: account.Enabled && account.Incoming,
-				Mode: push.Provider(), URL: push.URL, KeySet: push.APIKey != "", Ready: push.Ready(),
-			})
-		}
-		return map[string]any{"accounts": rows}, nil
-	}
-	if method == "yak_test" {
-		var request struct{ Username string }
-		if json.Unmarshal(raw, &request) != nil || request.Username == "" {
-			return nil, errors.New("invalid_request")
-		}
-		ctx, cancel := context.WithTimeout(context.Background(), 9*time.Second)
-		defer cancel()
-		provider, err := yak.Send(ctx, cfg.YakPush[request.Username])
-		if err != nil {
-			return nil, err
-		}
-		return map[string]any{"ok": true, "provider": provider}, nil
-	}
 	if method == "addresses" {
 		interfaces, err := net.Interfaces()
 		if err != nil {
@@ -323,63 +275,6 @@ func (s Service) Invoke(method string, raw json.RawMessage) (any, error) {
 	result := map[string]any{"ok": true, "restart_required": method == "save"}
 	oldEnabled := cfg.Enabled
 	switch method {
-	case "yak_save":
-		var request struct {
-			Username string
-			Enabled  bool
-			Token    string
-			Remove   bool
-			Mode     string
-			URL      *string
-			APIKey   string `json:"api_key"`
-		}
-		if json.Unmarshal(raw, &request) != nil || request.Username == "" {
-			return nil, errors.New("invalid_request")
-		}
-		found := false
-		for _, account := range cfg.Accounts {
-			if account.Username == request.Username {
-				found = true
-				break
-			}
-		}
-		if !found {
-			return nil, errors.New("account_not_found")
-		}
-		push := cfg.YakPush[request.Username]
-		if request.Remove {
-			delete(cfg.YakPush, request.Username)
-			return result, config.Save(s.ConfigPath, cfg)
-		}
-		if request.Mode != "" {
-			push.Mode = request.Mode
-		}
-		if token := strings.TrimSpace(request.Token); token != "" {
-			push.Token = token
-		}
-		if request.URL != nil {
-			address := strings.TrimSpace(*request.URL)
-			if address != "" {
-				origin, err := config.YakServerOrigin(address)
-				if err != nil {
-					return nil, err
-				}
-				address = origin
-			}
-			if address != push.URL {
-				push.APIKey = ""
-			}
-			push.URL = address
-		}
-		if key := strings.TrimSpace(request.APIKey); key != "" {
-			push.APIKey = key
-		}
-		push.Enabled = request.Enabled
-		if cfg.YakPush == nil {
-			cfg.YakPush = make(map[string]config.YakPush)
-		}
-		cfg.YakPush[request.Username] = push
-		return result, config.Save(s.ConfigPath, cfg)
 	case "save":
 		var request struct {
 			Enabled        bool   `json:"enabled"`
@@ -412,9 +307,6 @@ func (s Service) Invoke(method string, raw json.RawMessage) (any, error) {
 		for i, old := range cfg.Accounts {
 			if old.Username == a.Username {
 				found = i
-				if old.SIM != a.SIM || !a.Enabled {
-					delete(cfg.YakPush, a.Username)
-				}
 				if a.Password == "" {
 					a.Password = old.Password
 				}
@@ -447,7 +339,6 @@ func (s Service) Invoke(method string, raw json.RawMessage) (any, error) {
 			}
 		}
 		cfg.Accounts = accounts
-		delete(cfg.YakPush, request.Username)
 	case "rotate":
 		var request struct{ Username string }
 		if json.Unmarshal(raw, &request) != nil || request.Username == "" {

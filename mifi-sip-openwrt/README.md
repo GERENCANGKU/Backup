@@ -21,7 +21,7 @@
 
 | 功能 | 使用方式 |
 | --- | --- |
-| SIP 客户端 | 使用 Linphone 等兼容客户端，通过 UDP 或 TCP 注册。支持蜂窝来去电、PCMU 音频、DTMF，以及已注册 SIP 账号之间的内线互拨。 |
+| SIP 客户端 | 使用 SIP 客户端 等兼容客户端，通过 UDP 或 TCP 注册。支持蜂窝来去电、PCMU 音频、DTMF，以及已注册 SIP 账号之间的内线互拨。 |
 | 短信 | 通过 SIP MESSAGE 提交和接收短信。离线客户端的待投递短信最多保留 72 小时。提交成功表示网关已受理，运营商送达状态需另行确认。 |
 | 网页电话 | 通过 LuCI 使用 HTTPS 和 WebRTC 拨打、接听及挂断电话，支持联系人、通话记录和回拨。 |
 | 语音信箱与录音 | 可按槽位设定自动接听条件和提示音，并在 LuCI 回放或下载留言和录音。语音信箱和自动录音默认关闭。 |
@@ -33,18 +33,12 @@ LuCI 界面支持简体中文、英语和土耳其语。
 
 1. 从 [OpenWrt ARM64 Release](https://github.com/kanoqwq/mifi-sip-openwrt/releases/tag/continuous) 下载与目标固件匹配的 APK。MU300 先用 `uname -r` 确认内核，再按下表选包。在 OpenWrt 25.12 上执行 `apk add --allow-untrusted ./<软件包>.apk`，然后在 LuCI 的 **服务 → SIP 蜂窝网关** 设置局域网监听地址并启用网关。首次安装时服务默认关闭。
 2. 创建账号，选择 **槽位 0（IMEI1）** 或 **槽位 1（IMEI2）**。配置中的 `sim: 0/1` 对应这两个槽位，通话期间固定使用选定槽位。
-3. 在 Linphone 添加第三方 SIP 账号，填写用户名、密码、监听 IP 和端口，选择 UDP 或 TCP，启用 PCMU。也可在 LuCI 生成五分钟有效的绑定二维码，交给预期客户端扫描。[Linphone 绑定说明](docs/LINPHONE-BINDING.zh-CN.md)
+3. 在 SIP 客户端 添加第三方 SIP 账号，填写用户名、密码、监听 IP 和端口，选择 UDP 或 TCP，启用 PCMU。也可在 LuCI 生成五分钟有效的绑定二维码，交给预期客户端扫描。[SIP 客户端 绑定说明](docs/LINPHONE-BINDING.zh-CN.md)
 4. 使用网页电话时，通过 HTTPS 打开 LuCI，允许麦克风访问，并等待音频连接就绪。[网页电话与语音信箱](docs/WEB-PHONE-VOICEMAIL.zh-CN.md)
 
-### YakPhone 来电推送
+### YakPhone 扫码绑定
 
-在 **客户端 → 扫码绑定 → YakPhone** 导入 SIP 账号。在 **Yak 推送** 中选择该账号和推送模式。
-
-- **Yak 托管推送**：在 YakPhone 启用托管推送，将 VoIP 推送令牌填入 LuCI。
-- **自建推送**：在 YakPhone 导出自建推送配置，按上游指南配置并运行 `yakphone-server`。在 LuCI 填写服务地址和 `conf/server.yml` 中设置的 API 密钥。远程服务使用 HTTPS。同一设备上可用 `http://127.0.0.1:8787`。[YakPhone 自建推送指南](https://github.com/HaoQiUK/yakphone-push/blob/e03d45d7d6c02a68369a6b572f7c9845497ac836/README.zh-CN.md)
-- **自建优先，Yak 托管备用**：填写两套配置。自建发送失败时，网关用同一个来电 ID 尝试托管推送。
-
-保存后可发送测试推送。服务返回成功只表示已受理通知，接听仍需要 YakPhone 能访问并注册到网关。上游自建服务的每个实例对应一个接收设备。
+在 **客户端 → 扫码绑定** 中，SIP 客户端 使用一个码绑定两张卡，YakPhone 每张卡分别扫码导入。二维码包含 SIP 账号密码，请勿外发。
 
 ## 通话与兼容性
 

@@ -37,7 +37,6 @@ import (
 	"github.com/kanoqwq/e5-sip-gateway/internal/voicepcm"
 	"github.com/kanoqwq/e5-sip-gateway/internal/watch"
 	"github.com/kanoqwq/e5-sip-gateway/internal/webphone"
-	"github.com/kanoqwq/e5-sip-gateway/internal/yak"
 )
 
 func main() {
@@ -177,7 +176,7 @@ func run() error {
 			}
 		}
 		if _, err := os.Stat(*path); err == nil {
-			return nil
+			return config.Migrate(*path)
 		} else if !os.IsNotExist(err) {
 			return err
 		}
@@ -389,17 +388,11 @@ func run() error {
 	watchPaths = append(watchPaths, mailSettingsPath)
 	completed := make(chan error, 1)
 	go func() { completed <- srv.Serve(ctx) }()
-	push := yak.NewWatcher()
-	pushConfig := cfg
 	var observeMu sync.Mutex
-	observe := func(updated *config.Config) {
+	observe := func() {
 		observeMu.Lock()
 		defer observeMu.Unlock()
-		if updated != nil {
-			pushConfig = *updated
-		}
-		snapshot := observeCallChange(srv, calls)
-		push.Observe(ctx, snapshot, pushConfig)
+		observeCallChange(srv, calls)
 	}
 	observed := make(chan error, 1)
 	go func() {
@@ -420,10 +413,10 @@ func run() error {
 					if proBackend != nil {
 						_ = refreshSlots()
 					}
-					observe(&c)
+					observe()
 				}
 			case cfg.VoiceStatus:
-				observe(nil)
+				observe()
 			case "/etc/e5-sms/inbox.json":
 				if messages, e := e5.ReadInbox(changed); e == nil {
 					srv.ObserveSMS(messages)
@@ -483,7 +476,7 @@ func run() error {
 			}
 			return fmt.Errorf("pro_observer_stopped: %w", err)
 		case <-proChanges:
-			observe(nil)
+			observe()
 			if err = control.Publish(*status, srv, true); err != nil {
 				return err
 			}
@@ -523,13 +516,9 @@ func rpcMethods() map[string]any {
 		"api_key_edit":   map[string]any{"id": "", "name": "", "scopes": []string{}, "slots": []int{}, "expires": ""},
 		"api_key_update": map[string]any{"id": "", "enabled": false}, "api_key_rotate": map[string]any{"id": ""}, "api_key_delete": map[string]any{"id": ""},
 		"status": map[string]any{}, "config": map[string]any{},
-		"save":         map[string]any{"enabled": false, "listen": "", "realm": "", "advertise_ip": "", "mute_e5_receiver": false},
-		"yak_settings": map[string]any{},
-		"yak_save":     map[string]any{"username": "", "enabled": false, "token": "", "remove": false, "mode": "", "url": "", "api_key": ""},
-		"yak_test":     map[string]any{"username": ""},
-		"yak_qr":       map[string]any{"username": "", "transport": ""},
-		"account":      map[string]any{"username": "", "password": "", "enabled": false, "incoming": false, "sim": 0},
-		"delete":       map[string]any{"username": ""}, "service": map[string]any{"action": ""},
+		"save":    map[string]any{"enabled": false, "listen": "", "realm": "", "advertise_ip": "", "mute_e5_receiver": false},
+		"account": map[string]any{"username": "", "password": "", "enabled": false, "incoming": false, "sim": 0},
+		"delete":  map[string]any{"username": ""}, "service": map[string]any{"action": ""},
 		"provision": map[string]any{"username": "", "origin": "", "companion": ""}, "revoke": map[string]any{"username": ""},
 		"addresses": map[string]any{}, "rotate": map[string]any{"username": ""},
 		"web_offer": map[string]any{"sdp": "", "slot": 0}, "web_close": map[string]any{"id": ""},

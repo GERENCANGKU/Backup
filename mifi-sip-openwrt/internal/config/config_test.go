@@ -1,6 +1,7 @@
 package config
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -62,5 +63,35 @@ func TestRandomPasswords(t *testing.T) {
 	b, f := NewPassword()
 	if e != nil || f != nil || a == b || len(a) != 36 || strings.ContainsAny(a, "\n\r") {
 		t.Fatal("password generation failed")
+	}
+}
+
+func TestMigrateRemovesRetiredFields(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.json")
+	cfg := Default()
+	cfg.Accounts = []Account{{Username: "phone", Password: "long-random-password", Enabled: true, SIM: 1}}
+	if err := Save(path, cfg); err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := os.ReadFile(path)
+	var fields map[string]any
+	if err := json.Unmarshal(raw, &fields); err != nil {
+		t.Fatal(err)
+	}
+	fields["retired_feature"] = map[string]any{"enabled": true}
+	raw, _ = json.Marshal(fields)
+	if err := os.WriteFile(path, raw, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := Migrate(path); err != nil {
+		t.Fatal(err)
+	}
+	got, err := Load(path)
+	if err != nil || len(got.Accounts) != 1 || got.Accounts[0].Username != "phone" {
+		t.Fatal(got, err)
+	}
+	raw, _ = os.ReadFile(path)
+	if strings.Contains(string(raw), "retired_feature") {
+		t.Fatal("retired field remained after migration")
 	}
 }

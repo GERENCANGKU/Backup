@@ -21,7 +21,7 @@ Bridge cellular voice and SMS to SIP clients on OpenWrt and manage the gateway i
 
 | Feature | Usage |
 | --- | --- |
-| SIP clients | Register Linphone or another compatible client over UDP or TCP. The gateway supports inbound and outbound cellular calls, PCMU audio, DTMF, and internal calls between registered SIP accounts. |
+| SIP clients | Register SIP 客户端 or another compatible client over UDP or TCP. The gateway supports inbound and outbound cellular calls, PCMU audio, DTMF, and internal calls between registered SIP accounts. |
 | SMS | Send and receive SMS through SIP MESSAGE. The gateway queues messages for offline clients for up to 72 hours. Successful submission confirms acceptance by the gateway. Carrier delivery status must be checked separately. |
 | Web phone | Make, answer, and end calls in LuCI over HTTPS and WebRTC. The web phone includes contacts, call history, and redial. |
 | Voicemail and recordings | Configure auto-answer conditions and greetings by slot. Play or download messages and recordings in LuCI. Voicemail and automatic recording are disabled by default. |
@@ -33,18 +33,12 @@ The LuCI interface is available in Simplified Chinese, English, and Turkish.
 
 1. Download the APK that matches your target firmware from the [OpenWrt ARM64 Release](https://github.com/kanoqwq/mifi-sip-openwrt/releases/tag/continuous). On MU300, run `uname -r` and use the [kernel table below](#build-and-offline-verification). On OpenWrt 25.12, run `apk add --allow-untrusted ./<package>.apk`. In LuCI, open **Services → SIP gateway**, configure the LAN listening address, and enable the gateway. The service is disabled after a fresh installation.
 2. Create an account and select **Slot 0 (IMEI1)** or **Slot 1 (IMEI2)**. The configuration values `sim: 0/1` map to these slots. The selected slot stays fixed throughout the call.
-3. Add a third-party SIP account in Linphone. Enter the username, password, listening IP address, and port. Select UDP or TCP and enable PCMU. You can also generate a five-minute pairing QR code in LuCI and scan it with the intended client. [Linphone setup guide (Chinese)](docs/LINPHONE-BINDING.zh-CN.md)
+3. Add a third-party SIP account in SIP 客户端. Enter the username, password, listening IP address, and port. Select UDP or TCP and enable PCMU. You can also generate a five-minute pairing QR code in LuCI and scan it with the intended client. [SIP 客户端 setup guide (Chinese)](docs/LINPHONE-BINDING.zh-CN.md)
 4. For the web phone, open LuCI over HTTPS, grant microphone access, and wait for the audio connection. [Web phone and voicemail (Chinese)](docs/WEB-PHONE-VOICEMAIL.zh-CN.md)
 
-### YakPhone incoming-call push
+### YakPhone QR binding
 
-Import the SIP account under **Clients → Scan to bind → YakPhone**. In **Yak push**, select that account and choose a push mode.
-
-- **Yak hosted**. Enable hosted push in YakPhone and enter the VoIP push token in LuCI.
-- **Self-hosted**. Export the self-hosted push settings in YakPhone and follow the upstream guide to configure and run `yakphone-server`. Enter the server address and the API key from `conf/server.yml` in LuCI. Use HTTPS for a remote server or `http://127.0.0.1:8787` on the same device. [YakPhone self-hosting guide](https://github.com/HaoQiUK/yakphone-push/blob/e03d45d7d6c02a68369a6b572f7c9845497ac836/README.md)
-- **Self-hosted with Yak fallback**. Enter both sets of credentials. If the self-hosted request fails, the gateway tries Yak hosted push with the same call ID.
-
-Save the settings before sending a test push. A successful response indicates service acceptance. To receive the call, YakPhone still needs to reach the gateway and complete SIP registration. Each upstream self-hosted server instance targets one receiving device.
+Under **Clients → Scan to bind**, SIP 客户端 uses one code for both slots, while YakPhone imports one code per slot. The QR codes contain SIP account passwords; keep them private.
 
 ## Calls and compatibility
 
