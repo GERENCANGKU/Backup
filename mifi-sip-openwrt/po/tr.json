@@ -166,7 +166,7 @@
   "All accounts": "Tüm hesaplar",
   "Use a device address": "Bir cihaz adresi kullan",
   "Device addresses": "Cihaz adresleri",
-  "Choose an address reachable by your SIP 客户端 clients.": "SIP 客户端 istemcilerinizin erişebileceği bir adres seçin.",
+  "Choose an address reachable by your SIP clients.": "SIP istemcilerinizin erişebileceği bir adres seçin.",
   "Start the gateway automatically with the device.": "Ağ geçidini cihazla birlikte otomatik başlat.",
   "IPv4 address and SIP port on this device.": "Bu cihazdaki IPv4 adresi ve SIP bağlantı noktası.",
   "Select a reachable LAN interface. Cellular and tunnel addresses may not be reachable from your phone.": "Erişilebilir bir yerel ağ arayüzü seçin. Hücresel ağ ve tünel adreslerine telefonunuzdan erişilemeyebilir.",

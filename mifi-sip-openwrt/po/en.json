@@ -166,7 +166,7 @@
   "All accounts": "All accounts",
   "Use a device address": "Use a device address",
   "Device addresses": "Device addresses",
-  "Choose an address reachable by your SIP 客户端 clients.": "Choose an address reachable by your SIP 客户端 clients.",
+  "Choose an address reachable by your SIP clients.": "Choose an address reachable by your SIP clients.",
   "Start the gateway automatically with the device.": "Start the gateway automatically with the device.",
   "IPv4 address and SIP port on this device.": "IPv4 address and SIP port on this device.",
   "Select a reachable LAN interface. Cellular and tunnel addresses may not be reachable from your phone.": "Select a reachable LAN interface. Cellular and tunnel addresses may not be reachable from your phone.",

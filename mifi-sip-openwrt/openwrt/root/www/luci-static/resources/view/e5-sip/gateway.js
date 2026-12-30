@@ -163,7 +163,7 @@ return view.extend({
             E('p',{class:'e5sip-muted'},_('UDP or TCP · PCMU / 8000 Hz · Media encryption optional. Always use this gateway as the outbound proxy.')),
             E('div',{class:'e5sip-dialog-footer'},[
                 button(_('Close'),ui.hideModal),
-                account.enabled ? button(_('Scan to bind'),function(){return self.bindAccount(account);},true) : null
+                account.enabled ? button(_('Scan to bind'),function(){return self.bindAccount(account);},true) : ''
             ])
         ])]);
     },
@@ -296,8 +296,8 @@ return view.extend({
         this.panes={
             overview:E('div',{class:'e5sip-pane'},[this.cards,E('div',{class:'e5sip-overview-grid'},[this.activity,this.sms]),this.setup]),
             clients:E('div',{class:'e5sip-pane',hidden:true},[panel(_('SIP accounts'),_('Registered accounts can call each other using their SIP addresses. Phone numbers still use the selected cellular slot. Internal audio is direct between LAN clients and is not included in cellular call recordings.'),[E('div',{class:'e5sip-toolbar'},[this.accountSearch,this.accountFilter,button(_('Add account'),function(){self.editAccount();},true)]),this.accounts])]),
-            settings:E('div',{class:'e5sip-pane',hidden:true},[panel(_('Service settings'),_('Choose an address reachable by your SIP 客户端 clients.'),[
-                this.settingsHint,E('div',{class:'e5sip-fields'},[field(_('Enable SIP gateway'),enabled,_('Start the gateway automatically with the device.')),receiver ? field(_('Mute the E5 earpiece during SIP calls'),receiver,_('Mute the local earpiece during an active bridged call on the handset route. Off by default.')) : null,field(_('Listener address'),listen,_('IPv4 address and SIP port on this device.')),field(_('Device addresses'),addresses,_('Select a reachable LAN interface. Cellular and tunnel addresses may not be reachable from your phone.'))]),
+            settings:E('div',{class:'e5sip-pane',hidden:true},[panel(_('Service settings'),_('Choose an address reachable by your SIP clients.'),[
+                this.settingsHint,E('div',{class:'e5sip-fields'},[field(_('Enable SIP gateway'),enabled,_('Start the gateway automatically with the device.')),receiver ? field(_('Mute the E5 earpiece during SIP calls'),receiver,_('Mute the local earpiece during an active bridged call on the handset route. Off by default.')) : '',field(_('Listener address'),listen,_('IPv4 address and SIP port on this device.')),field(_('Device addresses'),addresses,_('Select a reachable LAN interface. Cellular and tunnel addresses may not be reachable from your phone.'))]),
                 E('details',{class:'e5sip-advanced'},[E('summary',{},_('Advanced connection settings')),E('div',{class:'e5sip-fields'},[field(_('SIP realm'),realm,_('Authentication domain; clients should connect to the listener address.')),field(_('Advertised address'),advertise,_('Only override this when the client must use a different reachable address.'))])]),
                 E('div',{class:'e5sip-actions'},[button(_('Save'),function(){self.saveSettings(false);}),button(_('Save and restart'),function(){self.saveSettings(true);},true)])
             ]),panel(_('Service controls'),_('Stopping the service disconnects SIP clients but does not disable cellular networking.'),[E('div',{class:'e5sip-actions'},[button(_('Start'),function(){self.serviceAction('start');}),button(_('Restart'),function(){self.serviceAction('restart');}),button(_('Stop'),function(){self.serviceAction('stop');})])])]),

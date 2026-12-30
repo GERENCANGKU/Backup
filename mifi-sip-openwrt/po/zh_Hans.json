@@ -166,7 +166,7 @@
   "All accounts": "全部账号",
   "Use a device address": "使用本机地址",
   "Device addresses": "本机地址",
-  "Choose an address reachable by your SIP 客户端 clients.": "选择 SIP 客户端 客户端可以访问的本机地址。",
+  "Choose an address reachable by your SIP clients.": "选择 SIP 客户端可以访问的本机地址。",
   "Start the gateway automatically with the device.": "随设备启动网关服务。",
   "IPv4 address and SIP port on this device.": "填写本机 IPv4 地址和 SIP 端口。",
   "Select a reachable LAN interface. Cellular and tunnel addresses may not be reachable from your phone.": "请选择手机可访问的局域网接口。蜂窝和隧道地址可能无法访问。",
