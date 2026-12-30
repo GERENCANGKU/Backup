@@ -23,10 +23,25 @@ return view.extend({
 		o.rmempty = false;
 
 		o = s.option(form.ListValue, 'push_mode', _('推送方式'));
-		o.value('direct', _('自建直连 APNs（推荐）'));
-		o.value('relay', _('Yak 中继'));
+		o.value('direct', _('直连苹果'));
+		o.value('selfhosted', _('自建服务器（失败不退回）'));
+		o.value('selfhosted_fallback', _('自建优先（失败退回托管）'));
+		o.value('relay', _('托管中继'));
 		o.default = 'direct'; o.rmempty = false;
-		o.description = _('直连不经 Yak 服务器，来电号码只发给 Apple；中继需 Pro');
+		o.description = _('直连不经 Yak 服务器，来电号码只发给 Apple。自建服务器只管来电唤醒（POST /v1/call）。选「失败不退回」时自建失败就不推，号码不经任何中继、防泄漏；漏接/短信/留言提醒仍走直连或中继回退');
+
+		o = s.option(form.Value, 'self_server_url', _('自建服务器 URL'));
+		o.rmempty = true;
+		o.placeholder = 'https://push.example.com';
+		o.depends('push_mode', 'selfhosted');
+		o.depends('push_mode', 'selfhosted_fallback');
+		o.description = _('填服务器地址即可，自动请求 /v1/call；须 https（本机回环可用 http）');
+
+		o = s.option(form.Value, 'self_api_key', _('自建服务器 API Key'));
+		o.password = true;
+		o.rmempty = true;
+		o.depends('push_mode', 'selfhosted');
+		o.depends('push_mode', 'selfhosted_fallback');
 
 		o = s.option(form.ListValue, 'environment', _('APNs 环境'));
 		o.value('production', _('production（App Store 版）'));
@@ -82,6 +97,35 @@ return view.extend({
 		o.value('full', _('带号码和正文（仅直连）'));
 		o.default = 'empty'; o.rmempty = false;
 		o.description = _('号码/正文只在直连时发给 Apple；走中继时永远只发“新短信”，不经 Yak 服务器');
+
+		o = s.option(form.ListValue, 'sms_filter_number_mode', _('短信筛选 · 号码'));
+		o.value('off', _('关闭筛选'));
+		o.value('white', _('白名单：匹配才提醒'));
+		o.value('black', _('黑名单：匹配则不提醒'));
+		o.default = 'off'; o.rmempty = false;
+		o.description = _('正则筛选（可选）：号码和正文的筛选须同时通过。只控制本插件的新短信提醒，SIP 短信直达 Yak 不受影响。');
+
+		o = s.option(form.TextValue, 'sms_filter_number_patterns', _('号码正则 · 每行一条'));
+		o.rows = 3; o.rmempty = true;
+		o.placeholder = '^106[0-9]+$';
+		o.depends('sms_filter_number_mode', 'white');
+		o.depends('sms_filter_number_mode', 'black');
+
+		o = s.option(form.ListValue, 'sms_filter_body_mode', _('短信筛选 · 正文'));
+		o.value('off', _('关闭筛选'));
+		o.value('white', _('白名单：匹配才提醒'));
+		o.value('black', _('黑名单：匹配则不提醒'));
+		o.default = 'off'; o.rmempty = false;
+
+		o = s.option(form.TextValue, 'sms_filter_body_patterns', _('正文正则 · 每行一条'));
+		o.rows = 3; o.rmempty = true;
+		o.placeholder = _('欠款') + '\n' + _('信用卡');
+		o.depends('sms_filter_body_mode', 'white');
+		o.depends('sms_filter_body_mode', 'black');
+		o.description = _('每项最多 32 条，每条最多 512 字节。同项内任一行匹配即命中；白名单至少填写一条。使用 POSIX 扩展正则，不加 / 分隔符；数字用 [0-9]。匹配原始号码（包含 +）和完整正文，点号可跨行。');
+
+		o = s.option(form.Flag, 'sms_filter_ignore_case', _('忽略英文字母大小写'));
+		o.default = '0'; o.rmempty = false;
 
 		o = s.option(form.Flag, 'show_sim', _('显示来电卡'));
 		o.default = '1'; o.rmempty = false;

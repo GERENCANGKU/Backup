@@ -2,8 +2,10 @@
 [ -n "$IPKG_INSTROOT" ] && exit 0
 if [ -f /tmp/yak-push-bridge.config.bak ]; then
 	# restore old values, keep any new options from the package
-	for opt in enabled token caller_name push_voip push_missed push_sms push_token_report push_mode push_secret alert_token relay_fallback environment push_voicemail sms_detail show_sim repeat_interval callback_key; do
-		val=$(uci -q -c /tmp get yak-push-bridge.main.$opt 2>/dev/null)
+	mkdir -p /tmp/yak-push-restore
+	cp /tmp/yak-push-bridge.config.bak /tmp/yak-push-restore/yak-push-bridge
+	for opt in enabled token caller_name push_voip push_missed push_sms push_token_report push_mode push_secret alert_token relay_fallback environment push_voicemail sms_detail show_sim repeat_interval callback_key self_server_url self_api_key sms_filter_number_mode sms_filter_number_patterns sms_filter_body_mode sms_filter_body_patterns sms_filter_ignore_case; do
+		val=$(uci -q -c /tmp/yak-push-restore get yak-push-bridge.main.$opt 2>/dev/null)
 		# uci -c reads dir; fallback: parse file directly
 		if [ -z "$val" ]; then
 			val=$(sed -n "s/^[[:space:]]*option $opt '\(.*\)'/\1/p" /tmp/yak-push-bridge.config.bak | head -1)
@@ -11,6 +13,7 @@ if [ -f /tmp/yak-push-bridge.config.bak ]; then
 		[ -n "$val" ] && uci set yak-push-bridge.main.$opt="$val"
 	done
 	uci commit yak-push-bridge
+	rm -rf /tmp/yak-push-restore
 	rm -f /tmp/yak-push-bridge.config.bak
 fi
 /etc/init.d/yak-push-bridge enable 2>/dev/null
