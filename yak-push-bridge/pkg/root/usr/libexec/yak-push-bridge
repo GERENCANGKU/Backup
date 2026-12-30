@@ -19,6 +19,7 @@ ringing=""
 answered=""
 sms_seen=""
 sms_init=0
+SMS_SEEN_FILE="${YAK_SMS_SEEN_FILE:-/etc/yak-push-bridge.sms-seen}"
 sms_root="${YAK_SMS_ROOT:-}"
 vm_seen=""
 vm_init=0
@@ -417,6 +418,13 @@ esac
 
 log "started, watching $STATUS_FILE"
 check_deps
+# Restore the seen-SMS baseline across restarts/upgrades so a message
+# arriving while the bridge was down still pushes on the next scan
+# instead of being swallowed as the initial baseline.
+if [ -f "$SMS_SEEN_FILE" ]; then
+	sms_seen=$(cat "$SMS_SEEN_FILE" 2>/dev/null)
+	sms_init=1
+fi
 warned=0
 while :; do
 	if [ "$(cfg enabled)" != "1" ]; then sleep 5; continue; fi
@@ -560,6 +568,9 @@ while :; do
 			fi
 			card=$((card + 1))
 		done
+		if [ "$current_sms" != "$sms_seen" ]; then
+			printf '%s' "$current_sms" > "$SMS_SEEN_FILE" 2>/dev/null
+		fi
 		sms_seen="$current_sms"
 		sms_init=1
 	fi
