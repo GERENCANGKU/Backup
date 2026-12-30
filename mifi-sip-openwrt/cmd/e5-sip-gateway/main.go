@@ -516,7 +516,7 @@ func rpcMethods() map[string]any {
 		"api_key_edit":   map[string]any{"id": "", "name": "", "scopes": []string{}, "slots": []int{}, "expires": ""},
 		"api_key_update": map[string]any{"id": "", "enabled": false}, "api_key_rotate": map[string]any{"id": ""}, "api_key_delete": map[string]any{"id": ""},
 		"status": map[string]any{}, "config": map[string]any{},
-		"save":    map[string]any{"enabled": false, "listen": "", "realm": "", "advertise_ip": "", "mute_e5_receiver": false},
+		"save":    map[string]any{"enabled": false, "listen": "", "realm": "", "advertise_ip": "", "mute_e5_receiver": false, "sms_filter_number_mode": "", "sms_filter_number_patterns": "", "sms_filter_body_mode": "", "sms_filter_body_patterns": "", "sms_filter_ignore_case": false},
 		"account": map[string]any{"username": "", "password": "", "enabled": false, "incoming": false, "sim": 0},
 		"delete":  map[string]any{"username": ""}, "service": map[string]any{"action": ""},
 		"provision": map[string]any{"username": "", "origin": "", "companion": ""}, "revoke": map[string]any{"username": ""},

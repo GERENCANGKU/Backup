@@ -277,15 +277,21 @@ func (s Service) Invoke(method string, raw json.RawMessage) (any, error) {
 	switch method {
 	case "save":
 		var request struct {
-			Enabled        bool   `json:"enabled"`
-			Listen         string `json:"listen"`
-			Realm          string `json:"realm"`
-			AdvertiseIP    string `json:"advertise_ip"`
-			MuteE5Receiver *bool  `json:"mute_e5_receiver"`
+			Enabled                 bool    `json:"enabled"`
+			Listen                  string  `json:"listen"`
+			Realm                   string  `json:"realm"`
+			AdvertiseIP             string  `json:"advertise_ip"`
+			MuteE5Receiver          *bool   `json:"mute_e5_receiver"`
+			SMSFilterNumberMode     *string `json:"sms_filter_number_mode"`
+			SMSFilterNumberPatterns *string `json:"sms_filter_number_patterns"`
+			SMSFilterBodyMode       *string `json:"sms_filter_body_mode"`
+			SMSFilterBodyPatterns   *string `json:"sms_filter_body_patterns"`
+			SMSFilterIgnoreCase     *bool   `json:"sms_filter_ignore_case"`
 		}
 		if json.Unmarshal(raw, &request) != nil {
 			return nil, errors.New("invalid_request")
 		}
+		oldFilter := cfg.SMSFilter
 		result["restart_required"] = cfg.Enabled != request.Enabled || cfg.Listen != request.Listen ||
 			cfg.Realm != request.Realm || cfg.AdvertiseIP != request.AdvertiseIP
 		if request.MuteE5Receiver != nil {
@@ -293,6 +299,24 @@ func (s Service) Invoke(method string, raw json.RawMessage) (any, error) {
 				return nil, errors.New("invalid_request")
 			}
 			cfg.MuteE5Receiver = *request.MuteE5Receiver
+		}
+		if request.SMSFilterNumberMode != nil {
+			cfg.SMSFilter.NumberMode = *request.SMSFilterNumberMode
+		}
+		if request.SMSFilterNumberPatterns != nil {
+			cfg.SMSFilter.NumberPatterns = *request.SMSFilterNumberPatterns
+		}
+		if request.SMSFilterBodyMode != nil {
+			cfg.SMSFilter.BodyMode = *request.SMSFilterBodyMode
+		}
+		if request.SMSFilterBodyPatterns != nil {
+			cfg.SMSFilter.BodyPatterns = *request.SMSFilterBodyPatterns
+		}
+		if request.SMSFilterIgnoreCase != nil {
+			cfg.SMSFilter.IgnoreCase = *request.SMSFilterIgnoreCase
+		}
+		if cfg.SMSFilter != oldFilter {
+			result["restart_required"] = true
 		}
 		cfg.Enabled = request.Enabled
 		cfg.Listen = request.Listen

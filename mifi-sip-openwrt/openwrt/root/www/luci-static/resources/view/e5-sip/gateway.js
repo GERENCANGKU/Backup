@@ -10,7 +10,7 @@ var methods = {};
 ['status', 'config', 'addresses'].forEach(function(name) {
     methods[name] = rpc.declare({object:'e5-sip', method:name});
 });
-methods.save = rpc.declare({object:'e5-sip', method:'save', params:['enabled','listen','realm','advertise_ip','mute_e5_receiver']});
+methods.save = rpc.declare({object:'e5-sip', method:'save', params:['enabled','listen','realm','advertise_ip','mute_e5_receiver','sms_filter_number_mode','sms_filter_number_patterns','sms_filter_body_mode','sms_filter_body_patterns','sms_filter_ignore_case']});
 methods.account = rpc.declare({object:'e5-sip', method:'account', params:['username','password','enabled','incoming','sim']});
 ['delete', 'rotate', 'revoke'].forEach(function(name) {
     methods[name] = rpc.declare({object:'e5-sip', method:name, params:['username']});
@@ -33,6 +33,10 @@ var errors = {
     provisioning_unavailable:_('Binding is unavailable. Enable the gateway and account, then generate a new code.'),
     invalid_provisioning_origin:_('Open this page using the device LAN management address before generating a code.'),
     account_not_found:_('This account no longer exists. Refresh the account list.'),
+    invalid_sms_filter_mode:_('Choose off, whitelist or blacklist for the SMS filter.'),
+    invalid_sms_filter_pattern:_('An SMS filter pattern is not a valid regular expression.'),
+    too_many_sms_filter_patterns:_('At most 32 SMS filter patterns per list.'),
+    sms_filter_pattern_too_long:_('Each SMS filter pattern must be at most 512 bytes.'),
     interface_discovery_failed:_('Device addresses are unavailable. Enter the listener address manually.')
 };
 var audioReasons = {
@@ -102,7 +106,7 @@ return view.extend({
     refresh:function() {
         return Promise.all([methods.config().then(checked),methods.status().then(checked)]).then(L.bind(function(data){
             this.cfg=data[0];
-            if(!this.settingsDirty && this.settingsFields){var f=this.settingsFields;f.enabled.checked=this.cfg.enabled;f.listen.value=this.cfg.listen;f.realm.value=this.cfg.realm;f.advertise.value=this.cfg.advertise_ip || '';if(f.receiver)f.receiver.checked=this.cfg.mute_e5_receiver===true;}
+            if(!this.settingsDirty && this.settingsFields){var f=this.settingsFields;f.enabled.checked=this.cfg.enabled;f.listen.value=this.cfg.listen;f.realm.value=this.cfg.realm;f.advertise.value=this.cfg.advertise_ip || '';if(f.receiver)f.receiver.checked=this.cfg.mute_e5_receiver===true;var sf=this.cfg.sms_filter || {};f.sfNumberMode.value=sf.number_mode || 'off';f.sfNumberPatterns.value=sf.number_patterns || '';f.sfBodyMode.value=sf.body_mode || 'off';f.sfBodyPatterns.value=sf.body_patterns || '';f.sfIgnoreCase.checked=sf.ignore_case===true;}
             this.update(data[1]);return data;
         },this)).catch(L.bind(function(err){this.showConnectionError(true);throw err;},this));
     },
@@ -269,8 +273,7 @@ return view.extend({
     commitSettings:function(restart) {
         var self=this,f=this.settingsFields;
         return this.busy(_('Saving settings…'),function(){
-            var args=[f.enabled.checked,f.listen.value.trim(),f.realm.value.trim(),f.advertise.value.trim()];
-            if(f.receiver)args.push(f.receiver.checked);
+            var args=[f.enabled.checked,f.listen.value.trim(),f.realm.value.trim(),f.advertise.value.trim(),f.receiver ? f.receiver.checked : false,f.sfNumberMode.value,f.sfNumberPatterns.value,f.sfBodyMode.value,f.sfBodyPatterns.value,f.sfIgnoreCase.checked];
             return methods.save.apply(null,args);
         }).then(function(result){
             self.settingsDirty=false;self.restartRequired=self.restartRequired || result.restart_required!==false;
@@ -290,8 +293,14 @@ return view.extend({
         var listen=input('text',this.cfg.listen,{placeholder:'192.168.9.1:5060'}),realm=input('text',this.cfg.realm),advertise=input('text',this.cfg.advertise_ip,{placeholder:_('Same as the listener address')});
         var receiver=data[1].e5_receiver_mute_supported===true ? input('checkbox') : null;
         if(receiver)receiver.checked=this.cfg.mute_e5_receiver===true;
-        this.settingsFields={enabled:enabled,listen:listen,realm:realm,advertise:advertise,receiver:receiver};
-        [enabled,listen,realm,advertise,receiver].filter(Boolean).forEach(function(node){node.addEventListener('input',function(){self.settingsDirty=true;self.updateSettingsHint();});node.addEventListener('change',function(){self.settingsDirty=true;self.updateSettingsHint();});});
+        var sf=this.cfg.sms_filter || {};
+        function modeSelect(value){var node=E('select',{},[['off',_('Off')],['white',_('Whitelist: only matches are delivered')],['black',_('Blacklist: matches are withheld')]].map(function(item){return E('option',{value:item[0]},item[1]);}));node.value=value || 'off';return node;}
+        var sfNumberMode=modeSelect(sf.number_mode),sfBodyMode=modeSelect(sf.body_mode);
+        var sfNumberPatterns=E('textarea',{rows:3,placeholder:'^106[0-9]+$'},sf.number_patterns || '');
+        var sfBodyPatterns=E('textarea',{rows:3},sf.body_patterns || '');
+        var sfIgnoreCase=input('checkbox');sfIgnoreCase.checked=sf.ignore_case===true;
+        this.settingsFields={enabled:enabled,listen:listen,realm:realm,advertise:advertise,receiver:receiver,sfNumberMode:sfNumberMode,sfNumberPatterns:sfNumberPatterns,sfBodyMode:sfBodyMode,sfBodyPatterns:sfBodyPatterns,sfIgnoreCase:sfIgnoreCase};
+        [enabled,listen,realm,advertise,receiver,sfNumberMode,sfNumberPatterns,sfBodyMode,sfBodyPatterns,sfIgnoreCase].filter(Boolean).forEach(function(node){node.addEventListener('input',function(){self.settingsDirty=true;self.updateSettingsHint();});node.addEventListener('change',function(){self.settingsDirty=true;self.updateSettingsHint();});});
         var addresses=E('select',{'aria-label':_('Use a device address'),change:function(){if(this.value){var port=listen.value.split(':').pop();listen.value=this.value+':'+(/^\d+$/.test(port)?port:'5060');self.settingsDirty=true;self.updateSettingsHint();}this.value='';}},[E('option',{value:''},_('Use a device address'))].concat((data[2].addresses || []).map(function(item){return E('option',{value:item.address},item.interface+' · '+item.address);})));addresses.value='';
         this.panes={
             overview:E('div',{class:'e5sip-pane'},[this.cards,E('div',{class:'e5sip-overview-grid'},[this.activity,this.sms]),this.setup]),
@@ -299,6 +308,7 @@ return view.extend({
             settings:E('div',{class:'e5sip-pane',hidden:true},[panel(_('Service settings'),_('Choose an address reachable by your SIP clients.'),[
                 this.settingsHint,E('div',{class:'e5sip-fields'},[field(_('Enable SIP gateway'),enabled,_('Start the gateway automatically with the device.')),receiver ? field(_('Mute the E5 earpiece during SIP calls'),receiver,_('Mute the local earpiece during an active bridged call on the handset route. Off by default.')) : '',field(_('Listener address'),listen,_('IPv4 address and SIP port on this device.')),field(_('Device addresses'),addresses,_('Select a reachable LAN interface. Cellular and tunnel addresses may not be reachable from your phone.'))]),
                 E('details',{class:'e5sip-advanced'},[E('summary',{},_('Advanced connection settings')),E('div',{class:'e5sip-fields'},[field(_('SIP realm'),realm,_('Authentication domain; clients should connect to the listener address.')),field(_('Advertised address'),advertise,_('Only override this when the client must use a different reachable address.'))])]),
+                E('details',{class:'e5sip-advanced'},[E('summary',{},_('SMS delivery filter')),E('p',{class:'e5sip-muted'},_('Number and body rules must both pass. Withheld SMS stay in the device SMS panel; they are only not delivered to SIP clients. At most 32 patterns per list, 512 bytes each, one regular expression per line.')),E('div',{class:'e5sip-fields'},[field(_('Number filter'),sfNumberMode),field(_('Number patterns · one per line'),sfNumberPatterns),field(_('Body filter'),sfBodyMode),field(_('Body patterns · one per line'),sfBodyPatterns),field(_('Ignore letter case'),sfIgnoreCase)])]),
                 E('div',{class:'e5sip-actions'},[button(_('Save'),function(){self.saveSettings(false);}),button(_('Save and restart'),function(){self.saveSettings(true);},true)])
             ]),panel(_('Service controls'),_('Stopping the service disconnects SIP clients but does not disable cellular networking.'),[E('div',{class:'e5sip-actions'},[button(_('Start'),function(){self.serviceAction('start');}),button(_('Restart'),function(){self.serviceAction('restart');}),button(_('Stop'),function(){self.serviceAction('stop');})])])]),
             help:E('div',{class:'e5sip-pane',hidden:true},[panel(_('Connect SIP 客户端'),_('Scan a binding code for the simplest setup.'),[

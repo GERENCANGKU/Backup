@@ -587,5 +587,19 @@
   "Contact actions": "联系人操作",
   "Add a contact to keep frequently used numbers here.": "添加联系人，将常用号码保存在这里。",
   "Your saved numbers, ready to call.": "常用号码，随时联系。",
-  "Selecting a number opens the dialer. Calls start only when you press Dial.": "点击号码旁的拨号按钮进入拨号页，确认后才会发起通话。"
+  "Selecting a number opens the dialer. Calls start only when you press Dial.": "点击号码旁的拨号按钮进入拨号页，确认后才会发起通话。",
+  "Choose off, whitelist or blacklist for the SMS filter.": "短信筛选请选择关闭、白名单或黑名单。",
+  "An SMS filter pattern is not a valid regular expression.": "短信筛选正则无效。",
+  "At most 32 SMS filter patterns per list.": "每项最多 32 条短信筛选正则。",
+  "Each SMS filter pattern must be at most 512 bytes.": "每条短信筛选正则最多 512 字节。",
+  "SMS delivery filter": "短信投递筛选",
+  "Number and body rules must both pass. Withheld SMS stay in the device SMS panel; they are only not delivered to SIP clients. At most 32 patterns per list, 512 bytes each, one regular expression per line.": "号码和正文的筛选须同时通过。被拦截的短信仍保留在设备短信面板里，只是不投递到 SIP 客户端。每项最多 32 条，每条最多 512 字节，每行一条正则。",
+  "Number filter": "号码筛选",
+  "Number patterns · one per line": "号码正则 · 每行一条",
+  "Body filter": "正文筛选",
+  "Body patterns · one per line": "正文正则 · 每行一条",
+  "Ignore letter case": "忽略英文字母大小写",
+  "Off": "关闭筛选",
+  "Whitelist: only matches are delivered": "白名单：仅匹配才投递",
+  "Blacklist: matches are withheld": "黑名单：匹配则不投递"
 }

@@ -23,6 +23,17 @@ type Account struct {
 	Incoming bool   `json:"incoming"`
 }
 
+// SMSFilter controls which incoming SMS are delivered to SIP clients.
+// Modes are "off", "white" (only matches pass) and "black" (matches are
+// withheld). Patterns are one regular expression per line.
+type SMSFilter struct {
+	NumberMode     string `json:"number_mode,omitempty"`
+	NumberPatterns string `json:"number_patterns,omitempty"`
+	BodyMode       string `json:"body_mode,omitempty"`
+	BodyPatterns   string `json:"body_patterns,omitempty"`
+	IgnoreCase     bool   `json:"ignore_case,omitempty"`
+}
+
 type Config struct {
 	Version        int       `json:"version"`
 	Enabled        bool      `json:"enabled"`
@@ -32,6 +43,7 @@ type Config struct {
 	VoiceStatus    string    `json:"voice_status"`
 	MuteE5Receiver bool      `json:"mute_e5_receiver,omitempty"`
 	Accounts       []Account `json:"accounts"`
+	SMSFilter      SMSFilter `json:"sms_filter,omitempty"`
 }
 
 func Default() Config {
@@ -69,6 +81,9 @@ func (c Config) Validate() error {
 	}
 	if c.VoiceStatus != "/run/e5-voice-audio/status.json" {
 		return errors.New("invalid_voice_status_path")
+	}
+	if err := c.SMSFilter.Validate(); err != nil {
+		return err
 	}
 	if len(c.Accounts) > 16 {
 		return errors.New("too_many_accounts")
@@ -204,4 +219,84 @@ func (c Config) Redacted() Config {
 		c.Accounts[i].Password = ""
 	}
 	return c
+}
+
+// Validate rejects malformed filter settings at save time so a bad
+// pattern can never break SMS delivery at runtime. Empty pattern lists
+// are allowed in every mode: a white list with no patterns passes
+// everything rather than withholding all SMS.
+func (f SMSFilter) Validate() error {
+	for _, item := range []struct{ mode, patterns string }{
+		{f.NumberMode, f.NumberPatterns}, {f.BodyMode, f.BodyPatterns},
+	} {
+		switch item.mode {
+		case "", "off", "white", "black":
+		default:
+			return errors.New("invalid_sms_filter_mode")
+		}
+		lines := FilterPatterns(item.patterns)
+		if len(lines) > 32 {
+			return errors.New("too_many_sms_filter_patterns")
+		}
+		for _, line := range lines {
+			if len(line) > 512 {
+				return errors.New("sms_filter_pattern_too_long")
+			}
+			pattern := line
+			if f.IgnoreCase {
+				pattern = "(?i)" + pattern
+			}
+			if _, err := regexp.Compile(pattern); err != nil {
+				return errors.New("invalid_sms_filter_pattern")
+			}
+		}
+	}
+	return nil
+}
+
+// FilterPatterns splits a pattern block into trimmed non-empty lines.
+func FilterPatterns(block string) []string {
+	var out []string
+	for _, line := range strings.Split(block, "\n") {
+		if line = strings.TrimSpace(line); line != "" {
+			out = append(out, line)
+		}
+	}
+	return out
+}
+
+func filterMatch(value, block string, ignoreCase bool) bool {
+	for _, line := range FilterPatterns(block) {
+		pattern := line
+		if ignoreCase {
+			pattern = "(?i)" + pattern
+		}
+		// An uncompilable pattern (hand-edited config) never matches
+		// instead of crashing or withholding everything.
+		if re, err := regexp.Compile(pattern); err == nil && re.MatchString(value) {
+			return true
+		}
+	}
+	return false
+}
+
+func filterPass(mode, value, block string, ignoreCase bool) bool {
+	switch mode {
+	case "white":
+		if len(FilterPatterns(block)) == 0 {
+			return true
+		}
+		return filterMatch(value, block, ignoreCase)
+	case "black":
+		return !filterMatch(value, block, ignoreCase)
+	default:
+		return true
+	}
+}
+
+// Pass reports whether an incoming SMS may be delivered to SIP clients.
+// Number and body rules must both pass. The zero value passes all.
+func (f SMSFilter) Pass(number, body string) bool {
+	return filterPass(f.NumberMode, number, f.NumberPatterns, f.IgnoreCase) &&
+		filterPass(f.BodyMode, body, f.BodyPatterns, f.IgnoreCase)
 }

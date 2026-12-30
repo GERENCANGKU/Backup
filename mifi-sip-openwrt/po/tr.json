@@ -587,5 +587,19 @@
   "Contact actions": "Kişi işlemleri",
   "Add a contact to keep frequently used numbers here.": "Sık kullandığınız numaraları burada tutmak için bir kişi ekleyin.",
   "Your saved numbers, ready to call.": "Kayıtlı numaralarınız, aramaya hazır.",
-  "Selecting a number opens the dialer. Calls start only when you press Dial.": "Numara seçmek arama ekranını açar. Arama yalnızca Ara düğmesine bastığınızda başlar."
+  "Selecting a number opens the dialer. Calls start only when you press Dial.": "Numara seçmek arama ekranını açar. Arama yalnızca Ara düğmesine bastığınızda başlar.",
+  "Choose off, whitelist or blacklist for the SMS filter.": "Choose off, whitelist or blacklist for the SMS filter.",
+  "An SMS filter pattern is not a valid regular expression.": "An SMS filter pattern is not a valid regular expression.",
+  "At most 32 SMS filter patterns per list.": "At most 32 SMS filter patterns per list.",
+  "Each SMS filter pattern must be at most 512 bytes.": "Each SMS filter pattern must be at most 512 bytes.",
+  "SMS delivery filter": "SMS delivery filter",
+  "Number and body rules must both pass. Withheld SMS stay in the device SMS panel; they are only not delivered to SIP clients. At most 32 patterns per list, 512 bytes each, one regular expression per line.": "Number and body rules must both pass. Withheld SMS stay in the device SMS panel; they are only not delivered to SIP clients. At most 32 patterns per list, 512 bytes each, one regular expression per line.",
+  "Number filter": "Number filter",
+  "Number patterns · one per line": "Number patterns · one per line",
+  "Body filter": "Body filter",
+  "Body patterns · one per line": "Body patterns · one per line",
+  "Ignore letter case": "Ignore letter case",
+  "Off": "Off",
+  "Whitelist: only matches are delivered": "Whitelist: only matches are delivered",
+  "Blacklist: matches are withheld": "Blacklist: matches are withheld"
 }

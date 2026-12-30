@@ -115,6 +115,12 @@ func (s *Server) ObserveSMS(messages []e5.SMS) {
 		if !q.state.Seeded || m.Direction != "in" {
 			continue
 		}
+		// Filtered SMS stay in the device inbox; they are simply not
+		// queued for SIP clients. The watermark above already advanced,
+		// so they are not rescanned if the rules later change.
+		if !s.Config.SMSFilter.Pass(m.Number, m.Text) {
+			continue
+		}
 		for _, a := range s.Config.Accounts {
 			if a.Enabled && a.Incoming && a.SIM == m.Card {
 				// Do not drop an unacknowledged message to make room. The source inbox

@@ -95,3 +95,46 @@ func TestMigrateRemovesRetiredFields(t *testing.T) {
 		t.Fatal("retired field remained after migration")
 	}
 }
+
+func TestSMSFilterPassAndValidate(t *testing.T) {
+	if !(SMSFilter{}).Pass("10690000", "anything") {
+		t.Fatal("zero filter must pass all")
+	}
+	black := SMSFilter{NumberMode: "black", NumberPatterns: "^106[0-9]+$", BodyMode: "black", BodyPatterns: "欠款\n信用卡"}
+	if black.Pass("10690000", "hello") || black.Pass("13800000000", "您的信用卡账单") || !black.Pass("13800000000", "hello") {
+		t.Fatal("blacklist mismatch")
+	}
+	white := SMSFilter{BodyMode: "white", BodyPatterns: "验证码"}
+	if white.Pass("1", "hello") || !white.Pass("1", "您的验证码是1234") {
+		t.Fatal("whitelist mismatch")
+	}
+	if !(SMSFilter{BodyMode: "white"}).Pass("1", "hello") {
+		t.Fatal("empty whitelist must not withhold all")
+	}
+	if !(SMSFilter{BodyMode: "black", BodyPatterns: "[invalid"}).Pass("1", "hello") {
+		t.Fatal("invalid pattern must never match or crash")
+	}
+	icase := SMSFilter{BodyMode: "black", BodyPatterns: "promo", IgnoreCase: true}
+	if icase.Pass("1", "PROMO sale") {
+		t.Fatal("ignore case mismatch")
+	}
+	for _, bad := range []SMSFilter{
+		{NumberMode: "bogus"},
+		{BodyMode: "black", BodyPatterns: "[invalid"},
+	} {
+		if bad.Validate() == nil {
+			t.Fatal("invalid filter accepted", bad)
+		}
+	}
+	many := SMSFilter{BodyMode: "black"}
+	for i := 0; i < 33; i++ {
+		many.BodyPatterns += "x\n"
+	}
+	if many.Validate() == nil {
+		t.Fatal("33 patterns accepted")
+	}
+	long := SMSFilter{BodyMode: "black", BodyPatterns: string(make([]byte, 513))}
+	if long.Validate() == nil {
+		t.Fatal("513-byte pattern accepted")
+	}
+}

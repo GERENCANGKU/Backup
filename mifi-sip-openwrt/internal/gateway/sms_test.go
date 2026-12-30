@@ -204,3 +204,25 @@ func TestSameNativeIDAndContentRoutesOnlyToItsSlotAccount(t *testing.T) {
 		}
 	}
 }
+
+func TestFilteredSMSNotQueuedButWatermarkAdvances(t *testing.T) {
+	s := server(t)
+	defer s.Close()
+	s.Config.Accounts[0].Incoming = true
+	s.Config.Accounts[0].SIM = 0
+	s.Config.SMSFilter.NumberMode = "black"
+	s.Config.SMSFilter.NumberPatterns = "^106[0-9]+$"
+	if err := s.OpenInbox(filepath.Join(t.TempDir(), "queue.json")); err != nil {
+		t.Fatal(err)
+	}
+	s.ObserveSMS([]e5.SMS{{ID: 1, Card: 0, Direction: "in", Number: "13800000000", Text: "seed"}})
+	s.ObserveSMS([]e5.SMS{
+		{ID: 2, Card: 0, Direction: "in", Number: "10690000", Text: "promo"},
+		{ID: 3, Card: 0, Direction: "in", Number: "13800000000", Text: "hello"},
+	})
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len(s.queue.state.Pending) != 1 || s.queue.state.Pending[0].SMS.Text != "hello" || s.queue.state.LastBySIM[0] != 3 {
+		t.Fatal("filtered SMS queued or watermark stuck", s.queue.state)
+	}
+}
