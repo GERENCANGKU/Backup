@@ -25,19 +25,19 @@ return view.extend({
 		o = s.option(form.ListValue, 'push_mode', _('推送方式'));
 		o.value('direct', _('直连苹果'));
 		o.value('relay', _('托管中继'));
-		o.value('selfhosted', _('自建服务器（失败不退回）'));
-		o.value('selfhosted_fallback', _('自建优先（失败退回托管）'));
+		o.value('selfhosted', _('自连服务器（失败不退回）'));
+		o.value('selfhosted_fallback', _('自连优先（失败退回托管）'));
 		o.default = 'direct'; o.rmempty = false;
-		o.description = _('直连不经 Yak 服务器，来电号码只发给 Apple。自建服务器只管来电唤醒（POST /v1/call）。选「失败不退回」时自建失败就不推，号码不经任何中继、防泄漏；漏接/短信/留言提醒仍走直连或中继回退');
+		o.description = _('直连不经 Yak 服务器，来电号码只发给 Apple。自连服务器只管来电唤醒（POST /v1/call）。选「失败不退回」时自连失败就不推，号码不经任何中继、防泄漏；漏接/短信/留言提醒仍走直连或中继回退');
 
-		o = s.option(form.Value, 'self_server_url', _('自建服务器 URL'));
+		o = s.option(form.Value, 'self_server_url', _('自连服务器 URL'));
 		o.rmempty = true;
 		o.placeholder = 'https://push.example.com';
 		o.depends('push_mode', 'selfhosted');
 		o.depends('push_mode', 'selfhosted_fallback');
 		o.description = _('填服务器地址即可，自动请求 /v1/call；须 https（本机回环可用 http）');
 
-		o = s.option(form.Value, 'self_api_key', _('自建服务器 API Key'));
+		o = s.option(form.Value, 'self_api_key', _('自连服务器 API Key'));
 		o.password = true;
 		o.rmempty = true;
 		o.depends('push_mode', 'selfhosted');
