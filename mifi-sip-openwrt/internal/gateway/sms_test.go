@@ -212,6 +212,8 @@ func TestFilteredSMSNotQueuedButWatermarkAdvances(t *testing.T) {
 	s.Config.Accounts[0].SIM = 0
 	s.Config.SMSFilter.NumberMode = "black"
 	s.Config.SMSFilter.NumberPatterns = "^106[0-9]+$"
+	s.Config.SMSFilter.BodyMode = "black"
+	s.Config.SMSFilter.BodyPatterns = "广告\n退订"
 	if err := s.OpenInbox(filepath.Join(t.TempDir(), "queue.json")); err != nil {
 		t.Fatal(err)
 	}
@@ -221,8 +223,21 @@ func TestFilteredSMSNotQueuedButWatermarkAdvances(t *testing.T) {
 		{ID: 3, Card: 0, Direction: "in", Number: "13800000000", Text: "hello"},
 	})
 	s.mu.Lock()
-	defer s.mu.Unlock()
-	if len(s.queue.state.Pending) != 1 || s.queue.state.Pending[0].SMS.Text != "hello" || s.queue.state.LastBySIM[0] != 3 {
+	if len(s.queue.state.Pending) != 1 || s.queue.state.Pending[0].SMS.Text != "hello" || s.queue.state.LastBySIM[0] != 3 || len(s.queue.state.Withheld) != 1 {
+		s.mu.Unlock()
 		t.Fatal("filtered SMS queued or watermark stuck", s.queue.state)
+	}
+	s.mu.Unlock()
+	// Loosening the rules re-queues the withheld SMS.
+	cfg := s.Config
+	cfg.SMSFilter.NumberMode = "off"
+	cfg.SMSFilter.BodyMode = "off"
+	if err := s.ApplyConfig(cfg); err != nil {
+		t.Fatal(err)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len(s.queue.state.Pending) != 2 || len(s.queue.state.Withheld) != 0 {
+		t.Fatal("withheld SMS not re-queued after loosening", s.queue.state)
 	}
 }

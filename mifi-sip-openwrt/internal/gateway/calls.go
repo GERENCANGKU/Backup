@@ -998,7 +998,11 @@ func (s *Server) ApplyConfig(c config.Config) error {
 			}
 		}
 	}
+	oldFilter := s.Config.SMSFilter
 	s.Config = c
+	if c.SMSFilter != oldFilter {
+		s.reevaluateWithheldLocked()
+	}
 	if !c.Enabled && s.call != nil && s.call.local != nil {
 		s.endLocked(s.call, true)
 	}

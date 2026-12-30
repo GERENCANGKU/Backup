@@ -24,6 +24,10 @@ type inboxState struct {
 	Last      int64
 	LastBySIM map[int]int64 `json:",omitempty"`
 	Pending   []queuedSMS
+	// Withheld holds filter-blocked SMS for 72h so loosening the
+	// rules later still delivers them instead of losing them forever
+	// behind the watermark.
+	Withheld []queuedSMS `json:",omitempty"`
 }
 type outgoingSMS struct {
 	Message             *sip.Message
@@ -98,7 +102,7 @@ func (s *Server) ObserveSMS(messages []e5.SMS) {
 	if q == nil {
 		return
 	}
-	next := inboxState{Seeded: true, Last: q.state.Last, Pending: append([]queuedSMS{}, q.state.Pending...)}
+	next := inboxState{Seeded: true, Last: q.state.Last, Pending: append([]queuedSMS{}, q.state.Pending...), Withheld: append([]queuedSMS{}, q.state.Withheld...)}
 	next.LastBySIM = map[int]int64{}
 	for sim, last := range q.state.LastBySIM {
 		next.LastBySIM[sim] = last
@@ -115,10 +119,14 @@ func (s *Server) ObserveSMS(messages []e5.SMS) {
 		if !q.state.Seeded || m.Direction != "in" {
 			continue
 		}
-		// Filtered SMS stay in the device inbox; they are simply not
-		// queued for SIP clients. The watermark above already advanced,
-		// so they are not rescanned if the rules later change.
+		// Filtered SMS stay in the device inbox and are withheld
+		// here for 72h; if the rules are loosened in that window
+		// ApplyConfig re-queues them instead of the watermark
+		// silently swallowing them.
 		if !s.Config.SMSFilter.Pass(m.Number, m.Text) {
+			if len(next.Withheld) < 2048 {
+				next.Withheld = append(next.Withheld, queuedSMS{SMS: m, Created: time.Now()})
+			}
 			continue
 		}
 		for _, a := range s.Config.Accounts {
@@ -266,6 +274,39 @@ func (s *Server) smsResponseLocked(m *sip.Message, endpoint, transport string) b
 	}
 	return true
 }
+// reevaluateWithheldLocked queues withheld SMS that pass the current
+// filter (called after a filter change) and drops expired ones.
+func (s *Server) reevaluateWithheldLocked() {
+	q := s.queue
+	if q == nil || len(q.state.Withheld) == 0 {
+		return
+	}
+	keep := []queuedSMS{}
+	for _, item := range q.state.Withheld {
+		if time.Since(item.Created) >= 72*time.Hour {
+			continue
+		}
+		if !s.Config.SMSFilter.Pass(item.SMS.Number, item.SMS.Text) {
+			keep = append(keep, item)
+			continue
+		}
+		for _, a := range s.Config.Accounts {
+			if a.Enabled && a.Incoming && a.SIM == item.SMS.Card && len(q.state.Pending) < 2048 {
+				q.state.Pending = append(q.state.Pending, queuedSMS{ID: randomID() + "@e5-sms", User: a.Username, SMS: item.SMS, Created: item.Created})
+			}
+		}
+	}
+	old := q.state.Withheld
+	q.state.Withheld = keep
+	if err := q.save(); err != nil {
+		q.state.Withheld = old
+		q.failed = true
+		return
+	}
+	q.failed = false
+	s.flushSMSLocked()
+}
+
 func (s *Server) RetrySMS() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -279,14 +320,23 @@ func (s *Server) RetrySMS() {
 			next = append(next, item)
 		}
 	}
+	keepW := []queuedSMS{}
+	for _, item := range q.state.Withheld {
+		if time.Since(item.Created) < 72*time.Hour {
+			keepW = append(keepW, item)
+		}
+	}
+	oldW := q.state.Withheld
+	q.state.Withheld = keepW
 	old := q.state.Pending
-	if len(old) == len(next) {
+	if len(old) == len(next) && len(oldW) == len(keepW) {
 		s.flushSMSLocked()
 		return
 	}
 	q.state.Pending = next
 	if err := q.save(); err != nil {
 		q.state.Pending = old
+		q.state.Withheld = oldW
 		q.failed = true
 		return
 	}
