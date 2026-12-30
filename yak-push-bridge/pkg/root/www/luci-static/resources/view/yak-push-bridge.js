@@ -24,9 +24,9 @@ return view.extend({
 
 		o = s.option(form.ListValue, 'push_mode', _('推送方式'));
 		o.value('direct', _('直连苹果'));
+		o.value('relay', _('托管中继'));
 		o.value('selfhosted', _('自建服务器（失败不退回）'));
 		o.value('selfhosted_fallback', _('自建优先（失败退回托管）'));
-		o.value('relay', _('托管中继'));
 		o.default = 'direct'; o.rmempty = false;
 		o.description = _('直连不经 Yak 服务器，来电号码只发给 Apple。自建服务器只管来电唤醒（POST /v1/call）。选「失败不退回」时自建失败就不推，号码不经任何中继、防泄漏；漏接/短信/留言提醒仍走直连或中继回退');
 
@@ -119,7 +119,7 @@ return view.extend({
 
 		o = s.option(form.TextValue, 'sms_filter_body_patterns', _('正文正则 · 每行一条'));
 		o.rows = 3; o.rmempty = true;
-		o.placeholder = _('欠款') + '\n' + _('信用卡');
+		o.placeholder = _('广告') + '\n' + _('退订');
 		o.depends('sms_filter_body_mode', 'white');
 		o.depends('sms_filter_body_mode', 'black');
 		o.description = _('每项最多 32 条，每条最多 512 字节。同项内任一行匹配即命中；白名单至少填写一条。使用 POSIX 扩展正则，不加 / 分隔符；数字用 [0-9]。匹配原始号码（包含 +）和完整正文，点号可跨行。');
