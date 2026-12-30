@@ -1,0 +1,14 @@
+{
+	"admin/services/yak-push-bridge": {
+		"title": "YAK 推送",
+		"order": 60,
+		"action": {
+			"type": "view",
+			"path": "yak-push-bridge"
+		},
+		"depends": {
+			"acl": [ "luci-app-yak-push-bridge" ],
+			"uci": { "yak-push-bridge": true }
+		}
+	}
+}

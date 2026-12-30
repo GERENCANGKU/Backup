@@ -1,0 +1,71 @@
+#!/bin/sh
+# Yak credential callback: POST {"token":"...","push_secret":"...",
+# "alert_token":"...","environment":"production"} -> update config.
+# Only fields present in the body are changed.
+printf 'Content-Type: application/json\r\n\r\n'
+if [ "$(uci -q get yak-push-bridge.main.push_token_report)" != "1" ]; then
+	printf '{"ok":false,"error":"disabled"}\n'; exit 0
+fi
+# Optional shared key: when callback_key is set, the callback URL must
+# carry ?key=<callback_key>. Empty key keeps the old unauthenticated
+# behaviour for compatibility.
+cbkey=$(uci -q get yak-push-bridge.main.callback_key)
+case "$cbkey" in
+	*[!A-Za-z0-9]*) printf '{"ok":false,"error":"bad_key_config"}\n'; exit 0 ;;
+esac
+if [ -n "$cbkey" ]; then
+	case "&${QUERY_STRING}&" in
+		*"&key=$cbkey&"*) ;;
+		*) printf '{"ok":false,"error":"bad_key"}\n'; exit 0 ;;
+	esac
+fi
+body=$(cat)
+field() { # $1=json key
+	printf '%s' "$body" | sed -n "s/.*\"$1\"[[:space:]]*:[[:space:]]*\"\([^\"]*\)\".*/\1/p" | head -1
+}
+changed=0
+token=$(field token | tr -d ' \t\r\n<>')
+if [ -n "$token" ]; then
+	case "$token" in
+		*[!0-9a-fA-F]*) printf '{"ok":false,"error":"bad_token"}\n'; exit 0 ;;
+	esac
+	if [ "${#token}" -lt 32 ] || [ "${#token}" -gt 256 ]; then
+		printf '{"ok":false,"error":"bad_length"}\n'; exit 0
+	fi
+	changed=1
+fi
+secret=$(field push_secret | tr -d ' \t\r\n')
+if [ -n "$secret" ]; then
+	case "$secret" in
+		*[!A-Za-z0-9+/=]*) printf '{"ok":false,"error":"bad_push_secret"}\n'; exit 0 ;;
+	esac
+	changed=1
+fi
+alert=$(field alert_token | tr -d ' \t\r\n<>')
+if [ -n "$alert" ]; then
+	case "$alert" in
+		*[!0-9a-fA-F]*) printf '{"ok":false,"error":"bad_alert_token"}\n'; exit 0 ;;
+	esac
+	if [ "${#alert}" -lt 32 ] || [ "${#alert}" -gt 256 ]; then
+		printf '{"ok":false,"error":"bad_length"}\n'; exit 0
+	fi
+	changed=1
+fi
+env=$(field environment)
+if [ -n "$env" ]; then
+	case "$env" in
+		production|development) changed=1 ;;
+		*) printf '{"ok":false,"error":"bad_environment"}\n'; exit 0 ;;
+	esac
+fi
+if [ "$changed" != 1 ]; then
+	printf '{"ok":false,"error":"no_fields"}\n'; exit 0
+fi
+[ -n "$token" ] && uci set yak-push-bridge.main.token="$token"
+[ -n "$secret" ] && uci set yak-push-bridge.main.push_secret="$secret"
+[ -n "$alert" ] && uci set yak-push-bridge.main.alert_token="$alert"
+[ -n "$env" ] && uci set yak-push-bridge.main.environment="$env"
+uci commit yak-push-bridge
+logger -t yak-push-bridge "credentials updated via callback"
+/etc/init.d/yak-push-bridge restart >/dev/null 2>&1 &
+printf '{"ok":true}\n'

@@ -1,0 +1,18 @@
+{
+	"luci-app-yak-push-bridge": {
+		"description": "Grant access to Yak push bridge configuration",
+		"read": {
+			"uci": [ "yak-push-bridge" ],
+			"file": {
+				"/tmp/yak-push-bridge.status": [ "read" ]
+			}
+		},
+		"write": {
+			"uci": [ "yak-push-bridge" ],
+			"file": {
+				"/etc/init.d/yak-push-bridge": [ "exec" ],
+				"/usr/libexec/yak-push-bridge": [ "exec" ]
+			}
+		}
+	}
+}

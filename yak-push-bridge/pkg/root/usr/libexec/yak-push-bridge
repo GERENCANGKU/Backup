@@ -1,0 +1,500 @@
+#!/bin/sh
+# Yak PushKit wake-up bridge for e5-sip-gateway on F50 Pro.
+# Watches the voice snapshot, the native SMS pool and the voicemail
+# store; wakes the iPhone app so CallKit can ring, and sends missed /
+# SMS / voicemail alerts. Direct APNs (self-hosted) when push_secret
+# is configured, otherwise the Yak relay; direct failures fall back
+# to the relay unless relay_fallback=0.
+# SIM mapping on this device: slot/card 0 = SIM卡2, 1 = SIM卡1.
+STATUS_FILE="${YAK_PUSH_STATUS:-/run/e5-sip/pro-voice.json}"
+NOTIFY_URL="${YAK_PUSH_URL:-https://push.yakteam.com/v1/notify}"
+APNS_KEY="${YAK_APNS_KEY:-/usr/share/yak-push-bridge/AuthKey.p8}"
+APNS_KID="D45ZP4AP64"
+APNS_TEAM="FRDAJWDA2A"
+MAILBOX_DIR="${YAK_MAILBOX_DIR:-/etc/e5-sip/mailbox/messages}"
+STATUS_OUT="${YAK_PUSH_STATUS_OUT:-/tmp/yak-push-bridge.status}"
+POLL="${YAK_PUSH_POLL:-1}"
+seen=""
+ringing=""
+answered=""
+sms_seen=""
+sms_init=0
+sms_root="${YAK_SMS_ROOT:-}"
+vm_seen=""
+vm_init=0
+
+log() { logger -t yak-push-bridge "$*" 2>/dev/null; echo "yak-push-bridge: $*"; }
+
+write_status() { # $1=event $2=result
+	printf '%s %s %s mode=%s env=%s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$1" "$2" \
+		"$(cfg push_mode)" "$(cfg environment)" > "$STATUS_OUT" 2>/dev/null
+}
+
+opt_on() { # $1=option, default on when unset
+	v="$(cfg "$1")"
+	[ "$v" != "0" ]
+}
+
+cfg() {
+	if [ -n "$YAK_PUSH_TOKEN" ]; then
+		case "$1" in
+			token) echo "$YAK_PUSH_TOKEN" ;;
+			enabled) echo 1 ;;
+			caller_name) echo "${YAK_PUSH_CALLER:-F50Pro}" ;;
+			push_secret) echo "$YAK_PUSH_SECRET" ;;
+			alert_token) echo "$YAK_ALERT_TOKEN" ;;
+			push_mode) echo "${YAK_PUSH_MODE:-direct}" ;;
+			relay_fallback) echo "${YAK_RELAY_FALLBACK:-1}" ;;
+			environment) echo "${YAK_PUSH_ENVIRONMENT:-production}" ;;
+			sms_detail) echo "${YAK_SMS_DETAIL:-empty}" ;;
+			show_sim) echo "${YAK_SHOW_SIM:-1}" ;;
+			repeat_interval) echo "${YAK_REPEAT_INTERVAL:-15}" ;;
+		esac
+	else
+		uci -q get "yak-push-bridge.main.$1"
+	fi
+}
+
+json_escape() {
+	printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g' | awk 'BEGIN{ORS=""} NR>1{printf "\\n"} {gsub(/\r/,"\\r"); gsub(/\t/,"\\t"); print}'
+}
+
+norm_token() { printf '%s' "$1" | tr -d ' \t\r\n<>'; }
+norm_secret() { printf '%s' "$1" | tr -d ' \t\r\n'; }
+
+sim_label() { # card/slot index -> physical SIM label on this device
+	case "$1" in
+		0) echo "SIM2" ;;
+		1) echo "SIM1" ;;
+	esac
+}
+
+display_name() { # $1=number $2=card
+	name="$1"
+	[ -n "$name" ] || name="$(cfg caller_name)"
+	[ -n "$name" ] || name="F50Pro"
+	# Match the gateway INVITE caller format (number-SIM1/-SIM2) so the
+	# push placeholder and the SIP call show the same name. No suffix
+	# for anonymous or missing numbers.
+	if opt_on show_sim && [ -n "$1" ]; then
+		case "$1" in
+			anonymous|Anonymous|ANONYMOUS) ;;
+			*)
+				label="$(sim_label "$2")"
+				[ -n "$label" ] && name="$name-$label"
+				;;
+		esac
+	fi
+	echo "$name"
+}
+
+b64url() { openssl base64 -A 2>/dev/null | tr '+/' '-_' | tr -d '='; }
+
+# DER ECDSA signature on stdin -> raw r||s (64 bytes) on stdout.
+# awk emits octal escapes so busybox awk never has to print raw bytes.
+der_to_raw() {
+	od -An -tu1 | awk '
+		{ for (i = 1; i <= NF; i++) b[++n] = $i }
+		END {
+			if (b[1] != 48 || b[3] != 2) exit 1
+			rl = b[4]; rs = 5
+			sl = b[rs + rl + 1]; ss = rs + rl + 2
+			out = ""
+			for (part = 0; part < 2; part++) {
+				len = (part == 0) ? rl : sl
+				start = (part == 0) ? rs : ss
+				while (len > 0 && b[start] == 0) { start++; len-- }
+				for (i = len; i < 32; i++) out = out "\\000"
+				for (i = 0; i < len; i++) out = out sprintf("\\%03o", b[start + i])
+			}
+			printf "%s", out
+		}' > /tmp/yak-apns-sig.esc || return 1
+	printf "$(cat /tmp/yak-apns-sig.esc)"
+}
+
+apns_jwt() {
+	# Cache: APNs rejects provider tokens regenerated too often.
+	cache=/tmp/yak-apns-jwt
+	if [ -s "$cache" ]; then
+		mtime=$(stat -c %Y "$cache" 2>/dev/null || echo 0)
+		age=$(( $(date +%s) - mtime ))
+		if [ "$age" -ge 0 ] && [ "$age" -lt 1800 ]; then cat "$cache"; return 0; fi
+	fi
+	header=$(printf '{"alg":"ES256","kid":"%s"}' "$APNS_KID" | b64url)
+	claims=$(printf '{"iss":"%s","iat":%s}' "$APNS_TEAM" "$(date +%s)" | b64url)
+	unsigned="$header.$claims"
+	printf '%s' "$unsigned" | openssl dgst -sha256 -sign "$APNS_KEY" -binary 2>/dev/null | der_to_raw > /tmp/yak-apns-sig.raw || return 1
+	[ "$(wc -c < /tmp/yak-apns-sig.raw)" = 64 ] || return 1
+	jwt="$unsigned.$(b64url < /tmp/yak-apns-sig.raw)"
+	printf '%s' "$jwt" > "$cache"
+	printf '%s' "$jwt"
+}
+
+apns_host() {
+	if [ -n "$YAK_APNS_URL" ]; then echo "$YAK_APNS_URL"
+	elif [ "$(cfg environment)" = "development" ]; then echo "https://api.sandbox.push.apple.com"
+	else echo "https://api.push.apple.com"; fi
+}
+
+# One attempt; sets APNS_CODE / APNS_REASON. $6 = extra curl arg (e.g. -4)
+apns_post_once() { # $1=token $2=topic $3=type $4=payload $5=expiration $6=collapse $7=family
+	jwt="$(apns_jwt)" || { APNS_CODE=jwt; APNS_REASON=sign_failed; return 1; }
+	resp=$(curl --http2 $7 -sS -m 8 -w '\n%{http_code}' \
+		-H "authorization: bearer $jwt" \
+		-H "apns-topic: $2" \
+		-H "apns-push-type: $3" \
+		-H "apns-priority: 10" \
+		${5:+-H "apns-expiration: $5"} \
+		${6:+-H "apns-collapse-id: $6"} \
+		-H "content-type: application/json" \
+		-d "$4" "$(apns_host)/3/device/$1" 2>/tmp/yak-apns-curl.err)
+	APNS_CODE=$(printf '%s' "$resp" | tail -n 1)
+	APNS_REASON=$(printf '%s' "$resp" | sed -n 's/.*"reason"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -1)
+	[ "$APNS_CODE" = 200 ]
+}
+
+apns_post() { # $1=token $2=topic $3=push-type $4=payload $5=expiration $6=collapse-id
+	command -v curl >/dev/null 2>&1 || { log "direct APNs: curl not found"; return 1; }
+	command -v openssl >/dev/null 2>&1 || { log "direct APNs: openssl not found"; return 1; }
+	if apns_post_once "$1" "$2" "$3" "$4" "$5" "$6" "-4"; then return 0; fi
+	# Stale provider token (clock change / cache): resign once.
+	case "$APNS_REASON" in
+		ExpiredProviderToken|InvalidProviderToken)
+			rm -f /tmp/yak-apns-jwt
+			if apns_post_once "$1" "$2" "$3" "$4" "$5" "$6" "-4"; then return 0; fi
+			;;
+	esac
+	# IPv4 path broken: retry dual-stack before giving up.
+	if [ "$APNS_CODE" = "000" ] || [ -z "$APNS_CODE" ]; then
+		if apns_post_once "$1" "$2" "$3" "$4" "$5" "$6" ""; then return 0; fi
+	fi
+	log "direct APNs failed: http=$APNS_CODE reason=${APNS_REASON:-none} $(head -c 120 /tmp/yak-apns-curl.err 2>/dev/null)"
+	case "$APNS_REASON" in
+		BadDeviceToken|Unregistered|DeviceTokenNotForTopic)
+			log "direct APNs: token rejected for this environment/topic; re-export from Yak and check environment (production vs development)"
+			;;
+	esac
+	return 1
+}
+
+direct_voip() { # $1=number $2=call id $3=display name
+	token="$(norm_token "$(cfg token)")"
+	secret="$(norm_secret "$(cfg push_secret)")"
+	[ -n "$token" ] && [ -n "$secret" ] || return 2
+	case "$token" in *[!0-9a-fA-F]*) log "direct APNs: token is not hex, copy the self-hosted token from Yak"; return 2 ;; esac
+	hexkey=$(printf '%s' "$secret" | openssl base64 -d -A 2>/dev/null | od -An -tx1 | tr -d ' \n')
+	[ "${#hexkey}" = 64 ] || { log "direct APNs: push_secret must be base64 of 32 bytes"; return 2; }
+	nonce=$(cat /proc/sys/kernel/random/uuid 2>/dev/null)
+	[ -n "$nonce" ] || nonce="yak-$$-$(date +%s)"
+	# caller_uri user carries the display value (number-SIM1/-SIM2):
+	# Yak shows the URI user on the push placeholder, not caller_name.
+	inner=$(printf '{"version":1,"timestamp":%s,"nonce":"%s","caller_uri":"sip:%s@e5.local","caller_name":"%s","call_id":"%s"}' \
+		"$(date +%s)" "$nonce" "$(json_escape "$3")" "$(json_escape "$3")" "$(json_escape "$2")")
+	sig=$(printf '%s' "$inner" | openssl dgst -sha256 -mac HMAC -macopt "hexkey:$hexkey" -binary 2>/dev/null | openssl base64 -A)
+	[ -n "$sig" ] || return 1
+	payload=$(printf '{"aps":{},"yak_direct":"%s","signature":"%s"}' "$(json_escape "$inner")" "$sig")
+	apns_post "$token" "com.yakteam.phone.voip" "voip" "$payload" 0 "$2"
+}
+
+direct_alert() { # $1=title $2=body $3=number $4=display name $5=collapse-id
+	token="$(norm_token "$(cfg alert_token)")"
+	[ -n "$token" ] || return 2
+	case "$token" in *[!0-9a-fA-F]*) log "direct APNs: alert_token is not hex"; return 2 ;; esac
+	payload=$(printf '{"aps":{"alert":{"title":"%s","body":"%s"},"sound":"default","content-available":1},"type":"message","caller_uri":"sip:%s@e5.local","caller_name":"%s","message_body":"%s"}' \
+		"$(json_escape "$1")" "$(json_escape "$2")" "$(json_escape "$3")" "$(json_escape "$4")" "$(json_escape "$2")")
+	# Keep alerts deliverable for an hour if the phone is offline.
+	apns_post "$token" "com.yakteam.phone" "alert" "$payload" "$(( $(date +%s) + 3600 ))" "$5"
+}
+
+relay_allowed() {
+	[ "$(cfg push_mode)" != "direct" ] && return 0
+	[ "$(cfg relay_fallback)" != "0" ]
+}
+
+relay_post() { # $1=json body
+	if command -v curl >/dev/null 2>&1; then
+		curl -4 -fsS -m 8 -H "Content-Type: application/json" -d "$1" "$NOTIFY_URL" >/dev/null && return 0
+		curl -fsS -m 8 -H "Content-Type: application/json" -d "$1" "$NOTIFY_URL" >/dev/null
+	elif command -v uclient-fetch >/dev/null 2>&1; then
+		uclient-fetch -q -O /dev/null --timeout=8 --header="Content-Type: application/json" --post-data="$1" "$NOTIFY_URL"
+	elif command -v wget >/dev/null 2>&1; then
+		wget -q -O /dev/null --timeout=8 \
+			--header="Content-Type: application/json" \
+			--post-data="$1" "$NOTIFY_URL"
+	else
+		log "no HTTPS client (uclient-fetch/curl/wget) found"
+		return 3
+	fi
+}
+
+relay_voip() { # $1=number $2=call id $3=display name
+	token="$(norm_token "$(cfg token)")"
+	[ -n "$token" ] || return 2
+	body=$(printf '{"token":"%s","caller_uri":"sip:%s@e5.local","caller_name":"%s","type":"voip","call_id":"%s"}' \
+		"$(json_escape "$token")" "$(json_escape "$3")" "$(json_escape "$3")" "$(json_escape "$2")")
+	relay_post "$body"
+}
+
+# Documented relay message type; also used for missed/voicemail alerts.
+relay_message() { # $1=title $2=body $3=number $4=display name
+	token="$(norm_token "$(cfg token)")"
+	[ -n "$token" ] || return 2
+	body=$(printf '{"token":"%s","caller_uri":"sip:%s@e5.local","caller_name":"%s","type":"message","title":"%s","message_body":"%s"}' \
+		"$(json_escape "$token")" "$(json_escape "$3")" "$(json_escape "$4")" "$(json_escape "$1")" "$(json_escape "$2")")
+	relay_post "$body"
+}
+
+send_voip() { # $1=number $2=call id $3=card
+	number="$1"; [ -n "$number" ] || number="$(cfg caller_name)"; [ -n "$number" ] || number="F50Pro"
+	display="$(display_name "$1" "$3")"
+	if [ "$(cfg push_mode)" != "relay" ]; then
+		if direct_voip "$number" "${2:-$number}" "$display"; then
+			log "direct APNs voip push sent"; write_status voip direct-ok; return 0
+		fi
+		relay_allowed || { log "direct APNs unavailable and relay fallback off, push skipped"; write_status voip direct-failed; return 1; }
+		log "falling back to Yak relay"
+	fi
+	if relay_voip "$number" "${2:-$number}" "$display"; then
+		write_status voip relay-ok; return 0
+	fi
+	write_status voip relay-failed; return 1
+}
+
+# $1=title $2=body $3=number $4=display $5=collapse
+# $6/$7 = relay title/body when they must differ (SMS stays empty on relay)
+send_alert() {
+	if [ "$(cfg push_mode)" != "relay" ]; then
+		if direct_alert "$1" "$2" "$3" "$4" "$5"; then
+			log "direct APNs alert push sent: $1"; write_status alert direct-ok; return 0
+		fi
+		relay_allowed || { log "direct APNs unavailable and relay fallback off, alert skipped"; write_status alert direct-failed; return 1; }
+		log "falling back to Yak relay"
+	fi
+	rtitle="${6:-$1}"; rbody="${7:-$2}"
+	rnumber="$3"; rdisplay="$4"
+	if [ -n "$6" ]; then rnumber="F50Pro"; rdisplay="F50Pro"; fi
+	if relay_message "$rtitle" "$rbody" "$rnumber" "$rdisplay"; then
+		write_status alert relay-ok; return 0
+	fi
+	write_status alert relay-failed; return 1
+}
+
+field() { # $1=index $2=key
+	jsonfilter -i "$STATUS_FILE" -e "@.calls[$1].$2" 2>/dev/null
+}
+
+check_deps() {
+	missing=""
+	for c in curl openssl jsonfilter; do
+		command -v "$c" >/dev/null 2>&1 || missing="$missing $c"
+	done
+	if [ -n "$missing" ]; then
+		log "missing commands:$missing (direct APNs needs curl+openssl, call watching needs jsonfilter)"
+	fi
+	year=$(date +%Y 2>/dev/null)
+	case "$year" in ''|*[!0-9]*) ;; *) [ "$year" -lt 2025 ] && log "system clock looks wrong ($year); APNs signing will fail until NTP syncs" ;; esac
+}
+
+case "$1" in
+	test-voip)
+		send_voip "10000" "test-$(date +%s)" ""
+		exit $?
+		;;
+	test-alert)
+		send_alert "测试推送" "YAK 推送测试" "F50Pro" "F50Pro" "yak-test"
+		exit $?
+		;;
+	check)
+		check_deps
+		echo "mode=$(cfg push_mode) environment=$(cfg environment) host=$(apns_host)"
+		[ -n "$(norm_token "$(cfg token)")" ] && echo "token=set" || echo "token=missing"
+		[ -n "$(norm_secret "$(cfg push_secret)")" ] && echo "push_secret=set" || echo "push_secret=missing"
+		[ -n "$(norm_token "$(cfg alert_token)")" ] && echo "alert_token=set" || echo "alert_token=missing"
+		command -v curl >/dev/null 2>&1 && curl --version 2>/dev/null | head -1
+		[ -f "$STATUS_OUT" ] && cat "$STATUS_OUT"
+		exit 0
+		;;
+esac
+
+log "started, watching $STATUS_FILE"
+check_deps
+warned=0
+while :; do
+	if [ "$(cfg enabled)" != "1" ]; then sleep 5; continue; fi
+	if [ -z "$(norm_token "$(cfg token)")" ]; then
+		[ "$warned" = 0 ] && log "no token configured yet; set yak-push-bridge.main.token"
+		warned=1; sleep 10; continue
+	fi
+	warned=0
+	now=$(date +%s)
+	repeat="$(cfg repeat_interval)"; case "$repeat" in ''|*[!0-9]*) repeat=15 ;; esac
+	if [ -f "$STATUS_FILE" ]; then
+		current=""
+		new_seen=""
+		i=0
+		while [ "$i" -lt 8 ]; do
+			state="$(field "$i" state)"
+			[ -n "$state" ] || break
+			dir="$(field "$i" direction)"
+			id="$(field "$i" id)"
+			number="$(field "$i" number)"
+			card="$(field "$i" card)"
+			if [ "$dir" = "incoming" ] && [ -n "$id" ]; then
+				current="$current $id"
+				case "$state" in
+				active|held)
+					case " $answered " in *" $id "*) ;; *) answered="$answered $id" ;; esac
+					;;
+				ringing-in|waiting)
+					case " $ringing " in *" $id="*) ;; *) ringing="$ringing $id=$number=$card" ;; esac
+					key="$id:$number"
+					last=""
+					for e in $seen; do case "$e" in "$key@"*) last="${e##*@}" ;; esac; done
+					due=0
+					if [ -z "$last" ]; then due=1
+					elif [ "$repeat" -gt 0 ] && [ $((now - last)) -ge "$repeat" ]; then due=1; fi
+					if [ "$due" = 1 ]; then
+						if ! opt_on push_voip; then
+							new_seen="$new_seen $key@$now"
+						elif send_voip "$number" "$id" "$card"; then
+							log "push sent for incoming call $id"
+							new_seen="$new_seen $key@$now"
+						else
+							log "push failed for incoming call $id, will retry while ringing"
+							[ -n "$last" ] && new_seen="$new_seen $key@$last"
+							sleep 2
+						fi
+					else
+						new_seen="$new_seen $key@$last"
+					fi
+					;;
+				esac
+			fi
+			i=$((i + 1))
+		done
+		seen="$new_seen"
+		# ringing calls that vanished without being answered = missed
+		# (answered is pruned only after this check)
+		still=""
+		for entry in $ringing; do
+			rid="${entry%%=*}"; rest="${entry#*=}"; rnum="${rest%%=*}"; rcard="${rest#*=}"
+			case " $current " in
+				*" $rid "*) still="$still $entry" ;;
+				*)
+					case " $answered " in
+						*" $rid "*) ;;
+						*)
+							display="$(display_name "$rnum" "$rcard")"
+							if ! opt_on push_missed; then :; elif send_alert "漏接来电" "$display" "${rnum:-F50Pro}" "$display" "missed-$rid"; then
+								log "missed-call push sent for $rid"
+							else
+								log "missed-call push failed for $rid"
+							fi
+							;;
+					esac
+					;;
+			esac
+		done
+		ringing="$still"
+		# prune answered to calls still present
+		still_answered=""
+		for aid in $answered; do
+			case " $current " in *" $aid "*) still_answered="$still_answered $aid" ;; esac
+		done
+		answered="$still_answered"
+	fi
+	# SMS: watch native pool dirs; only incoming (dir: mt) messages.
+	# The pool also stores sent (mo) messages -- those must not push.
+	if [ -z "$sms_root" ]; then
+		sms_root=$(. /opt/mu300/lib/sms-pool.sh 2>/dev/null && mu300_sms_pool 2>/dev/null)
+	fi
+	if [ -n "$sms_root" ]; then
+		current_sms=""
+		card=0
+		for sdir in "$sms_root/msg" "$sms_root/sim1/msg"; do
+			if [ -d "$sdir" ]; then
+				for f in "$sdir"/*; do
+					[ -f "$f" ] || continue
+					case "${f##*/}" in *[!0-9]*|'') continue ;; esac
+					current_sms="$current_sms $f"
+					case " $sms_seen " in
+						*" $f "*) ;;
+						*)
+							if [ "$sms_init" = 1 ] && opt_on push_sms; then
+								sdir_field=$(awk '/^$/{exit} /^dir: /{print substr($0,6); exit}' "$f" 2>/dev/null)
+								if [ "$sdir_field" = "mt" ]; then
+									detail="$(cfg sms_detail)"
+									sender=$(awk '/^$/{exit} /^from: /{print substr($0,7); exit}' "$f" 2>/dev/null)
+									display="$(display_name "$sender" "$card")"
+									case "$detail" in
+										sender)
+											# Sender only on direct; relay stays empty.
+											if send_alert "新短信" "$display" "${sender:-F50Pro}" "$display" "sms-${f##*/}-$card" "新短信" "新短信"; then
+												log "sms push sent (sender)"
+											else log "sms push failed"; fi
+											;;
+										full)
+											text=$(awk 'p{print} /^$/{p=1}' "$f" 2>/dev/null | head -c 600)
+											[ -n "$text" ] || text="新短信"
+											if send_alert "$display" "$text" "${sender:-F50Pro}" "$display" "sms-${f##*/}-$card" "新短信" "新短信"; then
+												log "sms push sent (full, direct only)"
+											else log "sms push failed"; fi
+											;;
+										*)
+											if send_alert "新短信" "新短信" "F50Pro" "F50Pro" "sms-${f##*/}-$card"; then
+												log "sms push sent (empty reminder)"
+											else log "sms push failed"; fi
+											;;
+									esac
+								fi
+							fi
+							;;
+					esac
+				done
+			fi
+			card=$((card + 1))
+		done
+		sms_seen="$current_sms"
+		sms_init=1
+	fi
+	# Voicemail: new saved messages in the mailbox store.
+	if [ -d "$MAILBOX_DIR" ]; then
+		current_vm=""
+		for f in "$MAILBOX_DIR"/*.json; do
+			[ -f "$f" ] || continue
+			vid="${f##*/}"; vid="${vid%.json}"
+			case " $vm_seen " in
+				*" $vid "*) current_vm="$current_vm $vid"; continue ;;
+			esac
+			vstate=$(jsonfilter -i "$f" -e '@.state' 2>/dev/null)
+			case "$vstate" in
+				saved)
+					current_vm="$current_vm $vid"
+					if [ "$vm_init" = 1 ] && opt_on push_voicemail; then
+						vnum=$(jsonfilter -i "$f" -e '@.number' 2>/dev/null)
+						vslot=$(jsonfilter -i "$f" -e '@.slot' 2>/dev/null)
+						vsec=$(jsonfilter -i "$f" -e '@.seconds' 2>/dev/null | cut -d. -f1)
+						display="$(display_name "$vnum" "$vslot")"
+						body="$display"
+						[ -n "$vsec" ] && body="$body · ${vsec}秒"
+						if send_alert "新语音留言" "$body" "${vnum:-F50Pro}" "$display" "voicemail-$vid"; then
+							log "voicemail push sent for $vid"
+						else
+							log "voicemail push failed for $vid"
+						fi
+					fi
+					;;
+				recording)
+					# Not terminal yet; re-check next poll. On the
+					# first scan this still pushes once saved.
+					;;
+				*)
+					[ -n "$vstate" ] && current_vm="$current_vm $vid"
+					;;
+			esac
+		done
+		vm_seen="$current_vm"
+		vm_init=1
+	fi
+	sleep "$POLL"
+done
