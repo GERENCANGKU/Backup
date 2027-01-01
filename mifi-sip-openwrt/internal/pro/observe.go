@@ -7,6 +7,16 @@ import (
 	"github.com/kanoqwq/e5-sip-gateway/internal/watch"
 	"io"
 	"os/exec"
+	"time"
+)
+
+// A hangup emits a burst of voice hints. Refreshing on every hint queues
+// back-to-back dual-SIM AT queries on the modem broker, which can wedge
+// the AT channel. Collapse a burst into one trailing refresh, and keep a
+// short cooldown after each refresh before the next one may start.
+const (
+	observeDebounce = 300 * time.Millisecond
+	observeCooldown = 200 * time.Millisecond
 )
 
 // Observe subscribes to already-published ubus events. It never opens NR0,
@@ -90,20 +100,53 @@ func (b *Backend) observe(ctx context.Context, events io.Reader, logPath string)
 			}
 		}
 	}()
+	var timer *time.Timer
+	var timerC <-chan time.Time
+	var cooldownUntil time.Time
+	schedule := func() {
+		delay := observeDebounce
+		if wait := time.Until(cooldownUntil); wait > delay {
+			delay = wait
+		}
+		if timer == nil {
+			timer = time.NewTimer(delay)
+		} else {
+			if !timer.Stop() {
+				select {
+				case <-timer.C:
+				default:
+				}
+			}
+			timer.Reset(delay)
+		}
+		timerC = timer.C
+	}
 	for {
 		select {
 		case <-ctx.Done():
+			if timer != nil {
+				timer.Stop()
+			}
 			return nil
 		case err := <-ended:
+			if timer != nil {
+				timer.Stop()
+			}
 			if ctx.Err() != nil {
 				return nil
 			}
 			return errors.Join(errors.New("pro_voice_event_stream_ended"), err)
 		case <-wake:
+			// Trailing-edge debounce: each new hint pushes the refresh
+			// out, so a burst becomes a single query round.
+			schedule()
+		case <-timerC:
+			timerC = nil
 			// A failed query invalidates observation; it never publishes a fake
 			// empty call list or retries AT on a wall-clock timer. The next real
 			// event or explicit action can refresh it.
 			_ = b.Refresh(ctx)
+			cooldownUntil = time.Now().Add(observeCooldown)
 		}
 	}
 }

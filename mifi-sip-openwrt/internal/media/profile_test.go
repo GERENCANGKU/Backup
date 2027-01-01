@@ -30,15 +30,85 @@ func TestProfileCannotCrossModelsWithSameSoCCompatible(t *testing.T) {
 	}
 	os.WriteFile(a.ModelPath, []byte("yuanhang41s"), 0600)
 	p.Validated = false
+	p.Evidence = ""
 	save()
-	if _, err := a.profile(); err == nil {
-		t.Fatal("unvalidated profile accepted")
+	if _, err := a.profile(); err != nil {
+		t.Fatal("acceptance metadata blocked a compatible profile", err)
 	}
-	p.Validated = true
+	p.Version = 2
+	save()
+	if _, err := a.profile(); err == nil || err.Error() != "invalid_media_profile" {
+		t.Fatal("unsupported profile version accepted", err)
+	}
+	p.Version = 1
 	p.Routes[0].Value = "VOICE_PCM_PLAY_UPLINK_MIX"
 	save()
 	if _, err := a.profile(); err == nil {
 		t.Fatal("nonisolated physical microphone accepted")
+	}
+}
+
+func TestE5NativeVoiceFallback(t *testing.T) {
+	dir := t.TempDir()
+	a := &ALSA{
+		ProfilePath: filepath.Join(dir, "media.json"), ModelPath: filepath.Join(dir, "model"),
+		BoardPath: filepath.Join(dir, "compatible"), PCMPath: filepath.Join(dir, "pcm"),
+		E5VoiceTemplate: "../../openwrt/root/usr/share/e5-sip/media/t551m.json",
+	}
+	write := func(name, contents string) {
+		t.Helper()
+		if err := os.WriteFile(name, []byte(contents), 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(a.ModelPath, "lym10k\n")
+	write(a.BoardPath, "sprd,ums9621\x00")
+	write(filepath.Join(dir, "amixer"), "#!/bin/sh\nexit 0\n")
+	t.Setenv("PATH", dir)
+	write(a.PCMPath, "00-05: FE_ST_VOICE : playback 1 : capture 1\n")
+	if err := a.Ready(); err == nil || err.Error() != "voice_pcm_endpoints_missing" {
+		t.Fatalf("hostless PCM alone enabled SIP audio: %v", err)
+	}
+	const playback = "00-06: FE_ST_VOICE_PCM_P : playback 1\n"
+	write(a.PCMPath, playback+"01-07: FE_ST_VOICE_C : capture 1\n")
+	if err := a.Ready(); err == nil || err.Error() != "voice_pcm_card_mismatch" {
+		t.Fatalf("unrelated sound cards enabled SIP audio: %v", err)
+	}
+	write(a.PCMPath, playback+"00-07: FE_ST_VOICE_C : capture 1\n")
+	if err := a.Ready(); err != nil {
+		t.Fatal(err)
+	}
+	profile, err := a.profile()
+	if err != nil || profile.Model != "lym10k" || profile.Validated || len(profile.Routes) != 7 {
+		t.Fatalf("incorrect shared profile: %+v, %v", profile, err)
+	}
+	if _, err := os.Stat(a.ProfilePath); !os.IsNotExist(err) {
+		t.Fatalf("fallback created a user profile: %v", err)
+	}
+	for _, model := range []string{"yuanhang41s", "changxing60", "another-e5-device"} {
+		write(a.ModelPath, model)
+		write(a.BoardPath, "sprd,other-variant\x00")
+		if err := a.Ready(); err != nil {
+			t.Fatalf("%s could not use its native voice bridge: %v", model, err)
+		}
+	}
+	if err := os.Remove(a.ModelPath); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(a.BoardPath); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Ready(); err != nil {
+		t.Fatalf("missing firmware identity blocked the native bridge: %v", err)
+	}
+	a.E5VoiceTemplate = ""
+	if err := a.Ready(); err == nil || err.Error() != "media_profile_not_ready" {
+		t.Fatalf("missing native bridge enabled fallback: %v", err)
+	}
+	a.E5VoiceTemplate = "../../openwrt/root/usr/share/e5-sip/media/t551m.json"
+	write(a.ProfilePath, "invalid user profile")
+	if err := a.Ready(); err == nil || err.Error() != "invalid_media_profile" {
+		t.Fatalf("explicit profile was silently replaced: %v", err)
 	}
 }
 

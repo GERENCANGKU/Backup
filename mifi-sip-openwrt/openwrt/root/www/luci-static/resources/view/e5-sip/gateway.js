@@ -10,7 +10,7 @@ var methods = {};
 ['status', 'config', 'addresses'].forEach(function(name) {
     methods[name] = rpc.declare({object:'e5-sip', method:name});
 });
-methods.save = rpc.declare({object:'e5-sip', method:'save', params:['enabled','listen','realm','advertise_ip','mute_e5_receiver','sms_filter_number_mode','sms_filter_number_patterns','sms_filter_body_mode','sms_filter_body_patterns','sms_filter_ignore_case']});
+methods.save = rpc.declare({object:'e5-sip', method:'save', params:['enabled','listen','realm','advertise_ip','mute_e5_receiver','sms_filter_number_mode','sms_filter_number_patterns','sms_filter_body_mode','sms_filter_body_patterns','sms_filter_ignore_case','sms_delivery']});
 methods.account = rpc.declare({object:'e5-sip', method:'account', params:['username','password','enabled','incoming','sim']});
 ['delete', 'rotate', 'revoke'].forEach(function(name) {
     methods[name] = rpc.declare({object:'e5-sip', method:name, params:['username']});
@@ -40,12 +40,23 @@ var errors = {
     interface_discovery_failed:_('Device addresses are unavailable. Enter the listener address manually.')
 };
 var audioReasons = {
+    mu300_audio_not_initialized:_('MU300 audio initialization has not completed.'),
+    mu300_audio_bundle_missing:_('The MU300 audio driver package is missing.'),
+    mu300_audio_asset_integrity_failed:_('A MU300 audio driver or DSP file failed its integrity check.'),
+    mu300_audio_module_kernel_mismatch:_('The running kernel rejected the MU300 audio module format. Check that the APK matches the kernel.'),
+    mu300_audio_module_symbols_missing:_('A MU300 audio module requires a kernel symbol or symbol version that is unavailable.'),
+    mu300_audio_module_load_failed:_('The kernel could not load a MU300 audio module. Check the system log.'),
+    mu300_audio_dsp_descriptor_mismatch:_('The MU300 DSP boot layout does not match the reserved memory.'),
+    mu300_audio_dsp_start_failed:_('The MU300 audio DSP could not start. Check the system log.'),
+    mu300_audio_dsp_unresponsive:_('The MU300 audio DSP did not answer the startup handshake.'),
+    mu300_audio_pcm_busy:_('An audio stream is already using the MU300 sound card.'),
+    mu300_audio_prepare_timeout:_('MU300 audio initialization timed out. Check the system log.'),
+    mu300_audio_prepare_failed:_('MU300 audio initialization failed. Check the system log.'),
     mu300_audio_board_mismatch:_('This device does not match the MU300 audio backend.'),
     mu300_audio_memory_layout_missing:_('The device tree does not describe the required MU300 audio memory layout.'),
     mu300_audio_memory_not_reserved:_('MU300 audio needs memory reserved before Linux starts. Audio drivers have not been loaded.'),
     mu300_audio_firmware_missing:_('The MU300 audio DSP firmware has not been installed in the plugin.'),
     mu300_audio_driver_stack_missing:_('The MU300 audio driver stack is not ready.'),
-    mu300_audio_media_not_validated:_('The MU300 audio path is awaiting hardware validation.'),
     pro_audio_bundle_missing:_('The Pro audio driver package is missing.'),
     pro_audio_not_initialized:_('Pro audio initialization has not completed.'),
     pro_audio_module_kernel_mismatch:_('The supplied audio module does not match the running kernel. Install a module built for this kernel.'),
@@ -57,7 +68,7 @@ var audioReasons = {
     pro_audio_existing_module_owner:_('Audio drivers are already owned by another instance. Restart the device before retrying.'),
     pro_audio_module_missing:_('A required Pro audio module is missing.'),
     media_profile_not_ready:_('No media profile has been installed.'),
-    media_profile_not_validated:_('The media profile still requires a device test.'),
+    media_status_unavailable:_('Call audio status is unavailable.'),
     media_profile_board_mismatch:_('The media profile belongs to another board.'),
     alsa_tools_unavailable:_('The ALSA tools required for audio are missing.'),
     voice_pcm_endpoints_missing:_('The voice playback or capture endpoint is missing.')
@@ -106,7 +117,7 @@ return view.extend({
     refresh:function() {
         return Promise.all([methods.config().then(checked),methods.status().then(checked)]).then(L.bind(function(data){
             this.cfg=data[0];
-            if(!this.settingsDirty && this.settingsFields){var f=this.settingsFields;f.enabled.checked=this.cfg.enabled;f.listen.value=this.cfg.listen;f.realm.value=this.cfg.realm;f.advertise.value=this.cfg.advertise_ip || '';if(f.receiver)f.receiver.checked=this.cfg.mute_e5_receiver===true;var sf=this.cfg.sms_filter || {};f.sfNumberMode.value=sf.number_mode || 'off';f.sfNumberPatterns.value=sf.number_patterns || '';f.sfBodyMode.value=sf.body_mode || 'off';f.sfBodyPatterns.value=sf.body_patterns || '';f.sfIgnoreCase.checked=sf.ignore_case===true;}
+            if(!this.settingsDirty && this.settingsFields){var f=this.settingsFields;f.enabled.checked=this.cfg.enabled;f.listen.value=this.cfg.listen;f.realm.value=this.cfg.realm;f.advertise.value=this.cfg.advertise_ip || '';if(f.receiver)f.receiver.checked=this.cfg.mute_e5_receiver===true;var sf=this.cfg.sms_filter || {};f.sfNumberMode.value=sf.number_mode || 'off';f.sfNumberPatterns.value=sf.number_patterns || '';f.sfBodyMode.value=sf.body_mode || 'off';f.sfBodyPatterns.value=sf.body_patterns || '';f.sfIgnoreCase.checked=sf.ignore_case===true;if(f.smsDelivery)f.smsDelivery.checked=this.cfg.sms_delivery!==false;}
             this.update(data[1]);return data;
         },this)).catch(L.bind(function(err){this.showConnectionError(true);throw err;},this));
     },
@@ -188,9 +199,9 @@ return view.extend({
             self.binding={expires:Date.parse(code.expires),note:E('p',{class:'e5sip-muted',role:'status'})};self.updateBinding();
             var dialog=showModal('扫码绑定',[E('div',{class:'e5sip-bind'},[
                 E('section',{class:'e5sip-bind-section'},[
-                    E('h3',{class:'e5sip-bind-section-title'},'SIP 客户端 扫码绑定（一个码绑定两张卡）'),
-                    E('div',{class:'e5sip-bind-guide'},[E('ol',{},[E('li',{},_('Connect the phone to this device Wi-Fi or the same LAN.')),E('li',{},_('In SIP 客户端, open the QR scanner or Provisioning Link.')),E('li',{},_('Import this configuration and wait for the account to register.'))])]),
-                    E('div',{class:'e5sip-bind-codes'},[E('div',{class:'e5sip-qr-column'},[E('img',{class:'e5sip-qr',src:code.png,alt:_('SIP 客户端 binding QR code'),width:320,height:320}),E('div',{class:'e5sip-qr-meta'},[self.binding.note,E('a',{class:'e5sip-qr-save',href:code.png,download:'sip-binding.png'},_('Save QR image'))])])])
+                    E('h3',{class:'e5sip-bind-section-title'},'Linphone 扫码绑定（一个码绑定两张卡）'),
+                    E('div',{class:'e5sip-bind-guide'},[E('ol',{},[E('li',{},_('Connect the phone to this device Wi-Fi or the same LAN.')),E('li',{},_('In Linphone, open the QR scanner or Provisioning Link.')),E('li',{},_('Import this configuration and wait for the account to register.'))])]),
+                    E('div',{class:'e5sip-bind-codes'},[E('div',{class:'e5sip-qr-column'},[E('img',{class:'e5sip-qr',src:code.png,alt:_('Linphone binding QR code'),width:320,height:320}),E('div',{class:'e5sip-qr-meta'},[self.binding.note,E('a',{class:'e5sip-qr-save',href:code.png,download:'sip-binding.png'},_('Save QR image'))])])])
                 ]),
                 (code.yak && code.yak.length) ? E('section',{class:'e5sip-bind-section'},[
                     E('h3',{class:'e5sip-bind-section-title'},'Yak 扫码绑定（一张卡一个码）'),
@@ -203,8 +214,8 @@ return view.extend({
                         ]);
                     }))
                 ]) : '',
-                E('div',{class:'e5sip-bind-link'},[E('div',{class:'e5sip-bind-link-title'},[E('label',{class:'e5sip-label',for:'e5sip-provision-link'},_('Provisioning link')),origins.length>1?transport:'']),E('div',{class:'e5sip-copy-row'},[link,button(_('Copy link'),function(){return self.copy(code.url);})]),E('small',{class:'e5sip-muted'},downloadOrigin.indexOf('http:')===0?_('HTTP sends account credentials without encryption. Use only on a trusted LAN.'):origins.length>1?_('If SIP 客户端 rejects the device certificate, select HTTP on a trusted LAN.'):_('On the same phone, copy this link into SIP 客户端 Provisioning Link.'))]),
-                E('details',{class:'e5sip-bind-details'},[E('summary',{},_('Binding details')),E('p',{},_('This code grants calls and SMS access to the selected accounts. Importing remote configuration can replace existing SIP 客户端 accounts and credentials. Share it only with the intended client.')),E('p',{},_('Generating another code invalidates this one. Closing this window does not revoke it.'))])
+                E('div',{class:'e5sip-bind-link'},[E('div',{class:'e5sip-bind-link-title'},[E('label',{class:'e5sip-label',for:'e5sip-provision-link'},_('Provisioning link')),origins.length>1?transport:'']),E('div',{class:'e5sip-copy-row'},[link,button(_('Copy link'),function(){return self.copy(code.url);})]),E('small',{class:'e5sip-muted'},downloadOrigin.indexOf('http:')===0?_('HTTP sends account credentials without encryption. Use only on a trusted LAN.'):origins.length>1?_('If Linphone rejects the device certificate, select HTTP on a trusted LAN.'):_('On the same phone, copy this link into Linphone Provisioning Link.'))]),
+                E('details',{class:'e5sip-bind-details'},[E('summary',{},_('Binding details')),E('p',{},_('This code grants calls and SMS access to the selected accounts. Importing remote configuration can replace existing Linphone accounts and credentials. Share it only with the intended client.')),E('p',{},_('Generating another code invalidates this one. Closing this window does not revoke it.'))])
             ]),E('div',{class:'e5sip-dialog-footer e5sip-bind-footer'},[
                 button(_('Revoke code'),function(){self.busy(_('Revoking binding code…'),function(){return methods.revoke(account.username);}).then(function(){self.binding=null;self.notify(_('Binding code revoked. Already imported clients remain registered.'));}).catch(function(){});}),
                 button(_('Generate again'),function(){self.binding=null;return self.bindAccount(account,companion,downloadOrigin);}),button(_('Close'),function(){self.binding=null;ui.hideModal();},true)
@@ -241,7 +252,7 @@ return view.extend({
                 E('details',{class:'e5sip-account-more'},[E('summary',{},_('More actions')),E('div',{class:'e5sip-row-actions'},[button(_('Copy SIP address'),function(){return self.copy('sip:'+a.username+'@'+connection(self.cfg));}),a.enabled ? button(_('Unbind'),function(){self.unbindAccount(a);}) : '',button(_('Reset password'),function(){self.confirmAccount(a,'rotate');}),button(_('Delete'),function(){self.deleteAccount(a);})])])
             ]);
         });
-        dom.content(this.accounts,rows.length ? rows : E('div',{class:'e5sip-empty'},[E('strong',{},(this.cfg.accounts || []).length ? _('No matching accounts.') : _('Connect your first client')),E('p',{},(this.cfg.accounts || []).length ? _('Try another search or status filter.') : _('Create an account, choose its slot, then scan the SIP 客户端 binding code.')),!(this.cfg.accounts || []).length ? button(_('Add account'),function(){self.editAccount();},true) : '']));
+        dom.content(this.accounts,rows.length ? rows : E('div',{class:'e5sip-empty'},[E('strong',{},(this.cfg.accounts || []).length ? _('No matching accounts.') : _('Connect your first client')),E('p',{},(this.cfg.accounts || []).length ? _('Try another search or status filter.') : _('Create an account, choose its slot, then scan the Linphone binding code.')),!(this.cfg.accounts || []).length ? button(_('Add account'),function(){self.editAccount();},true) : '']));
     },
     update:function(status) {
         this.status=status;this.backend=status.backend;if(!this.cards)return;
@@ -252,13 +263,13 @@ return view.extend({
         var online=status.running ? (status.registrations || []).length : 0;
         dom.content(this.heroStatus,[badge(status.running ? _('Running') : _('Stopped'),status.running ? 'good':'warn')]);
         var reason=String(status.audio_reason || ''), reasonCode=reason.split(/\n|: /,1)[0];
-        var audioDetail=status.audio_ready ? _('Device media profile is enabled.') : (audioReasons[reasonCode] || reason || _('Call audio requires device validation.'));
+        var audioDetail=status.audio_ready ? _('Device media profile is enabled.') : (audioReasons[reasonCode] || reason || _('Call audio status is unavailable.'));
         dom.content(this.cards,[panel(_('Service'),null,[E('strong',{},status.running ? _('Running') : _('Stopped')),E('small',{},status.listen || this.cfg.listen)]),panel(_('Registered clients'),null,[E('strong',{},String(online)+' / '+String(active)),E('small',{},_('Online / enabled accounts'))]),panel(_('Cellular voice'),null,[E('strong',{},status.voice_ready ? _('Ready') : _('Unavailable')),E('small',{},_('Uses the existing modem service'))]),panel(_('Call audio'),null,[E('strong',{},status.audio_ready ? _('Ready') : _('Not ready')),E('small',{},audioDetail)])]);
         var bridge=status.bridge, sms=status.sms || {};
         dom.content(this.activity,[E('div',{class:'e5sip-heading'},[E('h3',{},_('Current call')),badge(bridge ? (bridge.active ? _('Connected') : _('Connecting…')) : _('Idle'),bridge?'good':'')]),bridge ? E('dl',{class:'e5sip-details'},[detail(_('Direction'),bridge.incoming ? _('Incoming call') : _('Outgoing call')),detail(_('Account'),bridge.account),detail(_('Slot'),this.accountLabel(bridge.sim))]) : E('div',{class:'e5sip-empty e5sip-empty-compact'},[E('strong',{},_('No active gateway call.')),E('p',{},_('Use SIP 客户端 to dial or answer. The account determines which slot is used.'))])]);
         dom.content(this.sms,[E('h3',{},_('SMS activity')),E('p',{class:'e5sip-muted'},_('Counters since service start; they are not carrier delivery receipts.')),E('div',{class:'e5sip-sms-stats'},[[_('Submitted'),sms.submitted],[_('Failed or uncertain'),sms.failed],[_('Sending'),sms.sending],[_('Waiting for client'),sms.queued_incoming]].map(function(item){return E('div',{},[E('strong',{},String(item[1] || 0)),E('span',{},item[0])]);})),sms.last_error ? E('p',{class:'e5sip-notice warn'},_('SMS submission failed or its result is unknown. Do not resend automatically; check the device SMS panel.')) : '',sms.queue_error ? E('p',{class:'e5sip-notice warn'},_('The incoming SMS queue could not be saved. Check free storage before continuing.')) : '']);
         var ready=!!(this.cfg.enabled && status.running && status.voice_ready && status.audio_ready && active && online);
-        dom.content(this.setup,[E('h3',{},ready ? _('Gateway ready') : _('Finish setup')),E('ol',{class:'e5sip-checklist'},[[this.cfg.enabled && status.running,_('Enable and start the gateway')],[active>0,_('Create an enabled SIP account')],[online>0,_('Import the binding code in SIP 客户端')],[status.voice_ready && status.audio_ready,_('Cellular voice and audio are ready')]].map(function(step){return E('li',{class:step[0]?'complete':''},[E('span',{'aria-hidden':'true'},step[0]?'✓':'·'),step[1]]);})),E('div',{class:'e5sip-actions'},[button(active ? _('Manage clients') : _('Add account'),L.bind(function(){if(active)this.selectTab('clients');else this.editAccount();},this),true),button(_('Connection help'),L.bind(function(){this.selectTab('help');},this))])]);
+        dom.content(this.setup,[E('h3',{},ready ? _('Gateway ready') : _('Finish setup')),E('ol',{class:'e5sip-checklist'},[[this.cfg.enabled && status.running,_('Enable and start the gateway')],[active>0,_('Create an enabled SIP account')],[online>0,_('Import the binding code in Linphone')],[status.voice_ready && status.audio_ready,_('Cellular voice and audio are ready')]].map(function(step){return E('li',{class:step[0]?'complete':''},[E('span',{'aria-hidden':'true'},step[0]?'✓':'·'),step[1]]);})),E('div',{class:'e5sip-actions'},[button(active ? _('Manage clients') : _('Add account'),L.bind(function(){if(active)this.selectTab('clients');else this.editAccount();},this),true),button(_('Connection help'),L.bind(function(){this.selectTab('help');},this))])]);
         this.restartRequired=!!(status.running && (this.cfg.listen!==status.listen || this.cfg.realm!==status.realm || (this.cfg.advertise_ip || '')!==(status.advertise_ip || '') || !this.cfg.enabled)) || this.restartRequired;
         if((status.internal_calls||[]).length)this.activity.appendChild(E('div',{class:'e5sip-internal-calls'},[E('h4',{},_('Internal calls'))].concat(status.internal_calls.map(function(c){return E('div',{class:'e5sip-heading'},[E('span',{},c.caller+' → '+c.callee),badge(c.active?_('Connected'):_('Connecting…'),c.active?'good':'')]);}))));
         this.updateSettingsHint();this.updateAccounts(status);
@@ -273,7 +284,7 @@ return view.extend({
     commitSettings:function(restart) {
         var self=this,f=this.settingsFields;
         return this.busy(_('Saving settings…'),function(){
-            var args=[f.enabled.checked,f.listen.value.trim(),f.realm.value.trim(),f.advertise.value.trim(),f.receiver ? f.receiver.checked : false,f.sfNumberMode.value,f.sfNumberPatterns.value,f.sfBodyMode.value,f.sfBodyPatterns.value,f.sfIgnoreCase.checked];
+            var args=[f.enabled.checked,f.listen.value.trim(),f.realm.value.trim(),f.advertise.value.trim(),f.receiver ? f.receiver.checked : false,f.sfNumberMode.value,f.sfNumberPatterns.value,f.sfBodyMode.value,f.sfBodyPatterns.value,f.sfIgnoreCase.checked,f.smsDelivery.checked];
             return methods.save.apply(null,args);
         }).then(function(result){
             self.settingsDirty=false;self.restartRequired=self.restartRequired || result.restart_required!==false;
@@ -299,20 +310,21 @@ return view.extend({
         var sfNumberPatterns=E('textarea',{rows:3,placeholder:'^106[0-9]+$'},sf.number_patterns || '');
         var sfBodyPatterns=E('textarea',{rows:3,placeholder:_('广告')+'\n'+_('退订')},sf.body_patterns || '');
         var sfIgnoreCase=input('checkbox');sfIgnoreCase.checked=sf.ignore_case===true;
-        this.settingsFields={enabled:enabled,listen:listen,realm:realm,advertise:advertise,receiver:receiver,sfNumberMode:sfNumberMode,sfNumberPatterns:sfNumberPatterns,sfBodyMode:sfBodyMode,sfBodyPatterns:sfBodyPatterns,sfIgnoreCase:sfIgnoreCase};
-        [enabled,listen,realm,advertise,receiver,sfNumberMode,sfNumberPatterns,sfBodyMode,sfBodyPatterns,sfIgnoreCase].filter(Boolean).forEach(function(node){node.addEventListener('input',function(){self.settingsDirty=true;self.updateSettingsHint();});node.addEventListener('change',function(){self.settingsDirty=true;self.updateSettingsHint();});});
+        var smsDelivery=input('checkbox');smsDelivery.checked=this.cfg.sms_delivery!==false;
+        this.settingsFields={enabled:enabled,listen:listen,realm:realm,advertise:advertise,receiver:receiver,sfNumberMode:sfNumberMode,sfNumberPatterns:sfNumberPatterns,sfBodyMode:sfBodyMode,sfBodyPatterns:sfBodyPatterns,sfIgnoreCase:sfIgnoreCase,smsDelivery:smsDelivery};
+        [enabled,listen,realm,advertise,receiver,sfNumberMode,sfNumberPatterns,sfBodyMode,sfBodyPatterns,sfIgnoreCase,smsDelivery].filter(Boolean).forEach(function(node){node.addEventListener('input',function(){self.settingsDirty=true;self.updateSettingsHint();});node.addEventListener('change',function(){self.settingsDirty=true;self.updateSettingsHint();});});
         var addresses=E('select',{'aria-label':_('Use a device address'),change:function(){if(this.value){var port=listen.value.split(':').pop();listen.value=this.value+':'+(/^\d+$/.test(port)?port:'5060');self.settingsDirty=true;self.updateSettingsHint();}this.value='';}},[E('option',{value:''},_('Use a device address'))].concat((data[2].addresses || []).map(function(item){return E('option',{value:item.address},item.interface+' · '+item.address);})));addresses.value='';
         this.panes={
             overview:E('div',{class:'e5sip-pane'},[this.cards,E('div',{class:'e5sip-overview-grid'},[this.activity,this.sms]),this.setup]),
             clients:E('div',{class:'e5sip-pane',hidden:true},[panel(_('SIP accounts'),_('Registered accounts can call each other using their SIP addresses. Phone numbers still use the selected cellular slot. Internal audio is direct between LAN clients and is not included in cellular call recordings.'),[E('div',{class:'e5sip-toolbar'},[this.accountSearch,this.accountFilter,button(_('Add account'),function(){self.editAccount();},true)]),this.accounts])]),
             settings:E('div',{class:'e5sip-pane',hidden:true},[panel(_('Service settings'),_('Choose an address reachable by your SIP clients.'),[
                 this.settingsHint,E('div',{class:'e5sip-fields'},[field(_('Enable SIP gateway'),enabled,_('Start the gateway automatically with the device.')),receiver ? field(_('Mute the E5 earpiece during SIP calls'),receiver,_('Mute the local earpiece during an active bridged call on the handset route. Off by default.')) : '',field(_('Listener address'),listen,_('IPv4 address and SIP port on this device.')),field(_('Device addresses'),addresses,_('Select a reachable LAN interface. Cellular and tunnel addresses may not be reachable from your phone.'))]),
-                E('details',{class:'e5sip-advanced'},[E('summary',{},_('SMS delivery filter')),E('p',{class:'e5sip-muted'},_('Number and body rules must both pass. Withheld SMS stay in the device SMS panel; they are only not delivered to SIP clients. At most 32 patterns per list, 512 bytes each, one regular expression per line.')),E('div',{class:'e5sip-fields'},[field(_('Number filter'),sfNumberMode),field(_('Number patterns · one per line'),sfNumberPatterns),field(_('Body filter'),sfBodyMode),field(_('Body patterns · one per line'),sfBodyPatterns),field(_('Ignore letter case'),sfIgnoreCase)])]),
+                E('details',{class:'e5sip-advanced'},[E('summary',{},_('SMS delivery filter')),E('p',{class:'e5sip-muted'},_('Number and body rules must both pass. Withheld SMS stay in the device SMS panel; they are only not delivered to SIP clients. At most 32 patterns per list, 512 bytes each, one regular expression per line.')),E('div',{class:'e5sip-fields'},[field(_('SIP SMS delivery'),smsDelivery,_('Off: SMS stay in the device SMS panel and are delivered to SIP clients after turning this back on. Calls are not affected.')),field(_('Number filter'),sfNumberMode),field(_('Number patterns · one per line'),sfNumberPatterns),field(_('Body filter'),sfBodyMode),field(_('Body patterns · one per line'),sfBodyPatterns),field(_('Ignore letter case'),sfIgnoreCase)])]),
                 E('details',{class:'e5sip-advanced'},[E('summary',{},_('Advanced connection settings')),E('div',{class:'e5sip-fields'},[field(_('SIP realm'),realm,_('Authentication domain; clients should connect to the listener address.')),field(_('Advertised address'),advertise,_('Only override this when the client must use a different reachable address.'))])]),
                 E('div',{class:'e5sip-actions'},[button(_('Save'),function(){self.saveSettings(false);}),button(_('Save and restart'),function(){self.saveSettings(true);},true)])
             ]),panel(_('Service controls'),_('Stopping the service disconnects SIP clients but does not disable cellular networking.'),[E('div',{class:'e5sip-actions'},[button(_('Start'),function(){self.serviceAction('start');}),button(_('Restart'),function(){self.serviceAction('restart');}),button(_('Stop'),function(){self.serviceAction('stop');})])])]),
-            help:E('div',{class:'e5sip-pane',hidden:true},[panel(_('Connect SIP 客户端'),_('Scan a binding code for the simplest setup.'),[
-                E('ol',{class:'e5sip-guide'},[E('li',{},_('Connect the phone to this device Wi-Fi or the same LAN.')),E('li',{},_('Add an account under Clients and choose slot 0 (IMEI1) or slot 1 (IMEI2).')),E('li',{},_('Choose Scan to bind. On the same phone, copy the provisioning link into SIP 客户端.')),E('li',{},_('Wait for Registered, then dial a phone number or send a plain-text message in SIP 客户端.'))]),E('div',{class:'e5sip-actions'},[button(_('Manage clients'),function(){self.selectTab('clients');},true)])
+            help:E('div',{class:'e5sip-pane',hidden:true},[panel(_('Connect Linphone'),_('Scan a binding code for the simplest setup.'),[
+                E('ol',{class:'e5sip-guide'},[E('li',{},_('Connect the phone to this device Wi-Fi or the same LAN.')),E('li',{},_('Add an account under Clients and choose slot 0 (IMEI1) or slot 1 (IMEI2).')),E('li',{},_('Choose Scan to bind. On the same phone, copy the provisioning link into Linphone.')),E('li',{},_('Wait for Registered, then dial a phone number or send a plain-text message in Linphone.'))]),E('div',{class:'e5sip-actions'},[button(_('Manage clients'),function(){self.selectTab('clients');},true)])
             ]),panel(_('Common questions'),null,[
                 E('details',{},[E('summary',{},_('Registered, but calls or SMS do not work?')),E('p',{},_('Regenerate the binding code and import it again. Old outbound proxy or codec settings may remain from another account. For manual setup, set the gateway address as the outbound proxy and enable PCMU.'))]),
                 E('details',{},[E('summary',{},_('Which slot will be used?')),E('p',{},_('Accounts use slot 0 (IMEI1) or slot 1 (IMEI2). The plugin does not select physical card sources or change the data slot.'))]),

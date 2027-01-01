@@ -52,8 +52,8 @@ type ALSA struct {
 	Tap                                func(slot int, uplink bool, pcm []int16) // nonblocking private call-recording observer
 	Pro                                bool
 	MU300                              bool
-	AllowUnvalidated                   bool // Explicit development invocation, never default.
 	ProfilePath, Listen                string
+	E5VoiceTemplate                    string // Shared native voice bridge for E5 devices without a local profile.
 	BoardPath, ModelPath               string
 	NativeStatusPath, NativeRoutesPath string
 	PCMPath                            string
@@ -70,6 +70,10 @@ type ALSA struct {
 func (a *ALSA) profile() (Profile, error) {
 	var p Profile
 	f, err := os.Open(a.ProfilePath)
+	usingNativeTemplate := os.IsNotExist(err) && a.E5VoiceTemplate != "" && !a.Pro && !a.MU300
+	if usingNativeTemplate {
+		f, err = os.Open(a.E5VoiceTemplate)
+	}
 	if err != nil {
 		return p, errors.New("media_profile_not_ready")
 	}
@@ -82,8 +86,8 @@ func (a *ALSA) profile() (Profile, error) {
 	if d.Decode(new(any)) != io.EOF {
 		return p, errors.New("invalid_media_profile")
 	}
-	if p.Version != 1 || (!p.Validated && !a.AllowUnvalidated) || strings.TrimSpace(p.Evidence) == "" {
-		return p, errors.New("media_profile_not_validated")
+	if p.Version != 1 {
+		return p, errors.New("invalid_media_profile")
 	}
 	boardPath := a.BoardPath
 	if boardPath == "" {
@@ -115,21 +119,35 @@ func (a *ALSA) profile() (Profile, error) {
 		} // Reuse an existing explicit Pro profile.
 		model, err = []byte(name), nil
 	}
-	if !a.MU300 && (err != nil || p.Model == "" || strings.TrimSpace(string(model)) != p.Model) {
-		return p, errors.New("media_profile_board_mismatch")
-	}
-	compatible, err := os.ReadFile(boardPath)
-	if err != nil {
-		return p, errors.New("media_board_unavailable")
-	}
-	match := false
-	for _, v := range strings.Split(string(compatible), "\x00") {
-		if v == p.Compatible && v != "" {
-			match = true
+	modelName := strings.TrimSpace(string(model))
+	if usingNativeTemplate {
+		if p.Backend != "e5" {
+			return p, errors.New("media_backend_mismatch")
 		}
-	}
-	if !match {
-		return p, errors.New("media_profile_board_mismatch")
+		// The firmware voice bridge owns the local call and the physical
+		// audio routes. Validate these SIP endpoints on the live sound card.
+		p.Model = modelName
+		p.Compatible = ""
+		p.Validated = false
+		p.Evidence = ""
+	} else {
+		if !a.MU300 && (err != nil || p.Model == "" || modelName != p.Model) {
+			return p, errors.New("media_profile_board_mismatch")
+		}
+		compatible, err := os.ReadFile(boardPath)
+		if err != nil {
+			return p, errors.New("media_board_unavailable")
+		}
+		match := false
+		for _, value := range strings.Split(string(compatible), "\x00") {
+			if value == p.Compatible && value != "" {
+				match = true
+				break
+			}
+		}
+		if !match {
+			return p, errors.New("media_profile_board_mismatch")
+		}
 	}
 	if a.MU300 {
 		if a.Pro {
@@ -241,8 +259,16 @@ func (a *ALSA) Ready() error {
 			return errors.New("alsa_tools_unavailable")
 		}
 	}
-	_, _, err = resolveEndpoints(p, a.pcmPath())
-	return err
+	play, capture, err := resolveEndpoints(p, a.pcmPath())
+	if err != nil {
+		return err
+	}
+	playCard, _, _ := strings.Cut(play, ",")
+	captureCard, _, _ := strings.Cut(capture, ",")
+	if playCard != captureCard {
+		return errors.New("voice_pcm_card_mismatch")
+	}
+	return nil
 }
 
 func (a *ALSA) pcmPath() string {

@@ -18,6 +18,9 @@ type queuedSMS struct {
 	ID, User string
 	SMS      e5.SMS
 	Created  time.Time
+	// HeldOff marks SMS withheld because SIP SMS delivery was off;
+	// they do not expire while waiting to be re-enabled.
+	HeldOff bool `json:",omitempty"`
 }
 type inboxState struct {
 	Seeded    bool
@@ -58,6 +61,7 @@ func (s *Server) OpenInbox(path string) error {
 	if q.state.LastBySIM == nil {
 		q.state.LastBySIM = map[int]int64{0: q.state.Last, 1: q.state.Last}
 	}
+	s.reevaluateWithheldLocked()
 	return nil
 }
 func (q *InboxQueue) save() error {
@@ -123,9 +127,9 @@ func (s *Server) ObserveSMS(messages []e5.SMS) {
 		// here for 72h; if the rules are loosened in that window
 		// ApplyConfig re-queues them instead of the watermark
 		// silently swallowing them.
-		if !s.Config.SMSFilter.Pass(m.Number, m.Text) {
+		if !s.Config.SMSDeliveryEnabled() || !s.Config.SMSFilter.Pass(m.Number, m.Text) {
 			if len(next.Withheld) < 2048 {
-				next.Withheld = append(next.Withheld, queuedSMS{SMS: m, Created: time.Now()})
+				next.Withheld = append(next.Withheld, queuedSMS{SMS: m, Created: time.Now(), HeldOff: !s.Config.SMSDeliveryEnabled()})
 			}
 			continue
 		}
@@ -153,7 +157,7 @@ func (s *Server) ObserveSMS(messages []e5.SMS) {
 }
 func (s *Server) flushSMSLocked() {
 	q := s.queue
-	if q == nil || q.failed {
+	if q == nil || q.failed || !s.Config.SMSDeliveryEnabled() {
 		return
 	}
 	for _, item := range q.state.Pending {
@@ -177,10 +181,24 @@ func (s *Server) flushSMSLocked() {
 		if !smsNumber.MatchString(number) {
 			number = "unknown"
 		}
+		// Tag the sender with -SIP-SIM1/-SIP-SIM2 (slot 1 = SIM1,
+		// slot 0 = SIM2) so the client's notification shows this is
+		// the SIP-delivered SMS and which card it arrived on, unlike
+		// the push-bridge alert. Reply/callback strip the suffix
+		// (stripSIMSuffix).
+		from := fmt.Sprintf("<sip:%s@%s>;tag=%s", number, s.sipAddress(), randomID())
+		if number != "unknown" {
+			switch item.SMS.Card {
+			case 0:
+				from = fmt.Sprintf("\"SIP-SIM卡2\" <sip:%s-SIP-SIM2@%s>;tag=%s", number, s.sipAddress(), randomID())
+			case 1:
+				from = fmt.Sprintf("\"SIP-SIM卡1\" <sip:%s-SIP-SIM1@%s>;tag=%s", number, s.sipAddress(), randomID())
+			}
+		}
 		m := &sip.Message{Method: "MESSAGE", RequestURI: uri, Body: []byte(item.SMS.Text)}
 		m.Add("Via", s.via(r.Transport, randomID()))
 		m.Add("Max-Forwards", "70")
-		m.Add("From", fmt.Sprintf("<sip:%s@%s>;tag=%s", number, s.sipAddress(), randomID()))
+		m.Add("From", from)
 		m.Add("To", fmt.Sprintf("<sip:%s@%s>", item.User, s.sipAddress()))
 		m.Add("Call-ID", item.ID)
 		m.Add("CSeq", "1 MESSAGE")
@@ -274,16 +292,17 @@ func (s *Server) smsResponseLocked(m *sip.Message, endpoint, transport string) b
 	}
 	return true
 }
+
 // reevaluateWithheldLocked queues withheld SMS that pass the current
 // filter (called after a filter change) and drops expired ones.
 func (s *Server) reevaluateWithheldLocked() {
 	q := s.queue
-	if q == nil || len(q.state.Withheld) == 0 {
+	if q == nil || len(q.state.Withheld) == 0 || !s.Config.SMSDeliveryEnabled() {
 		return
 	}
 	keep := []queuedSMS{}
 	for _, item := range q.state.Withheld {
-		if time.Since(item.Created) >= 72*time.Hour {
+		if !item.HeldOff && time.Since(item.Created) >= 72*time.Hour {
 			continue
 		}
 		if !s.Config.SMSFilter.Pass(item.SMS.Number, item.SMS.Text) {
@@ -322,7 +341,9 @@ func (s *Server) RetrySMS() {
 	}
 	keepW := []queuedSMS{}
 	for _, item := range q.state.Withheld {
-		if time.Since(item.Created) < 72*time.Hour {
+		// While SIP SMS delivery is off, withheld SMS do not expire:
+		// re-enabling must still deliver everything received meanwhile.
+		if item.HeldOff || !s.Config.SMSDeliveryEnabled() || time.Since(item.Created) < 72*time.Hour {
 			keepW = append(keepW, item)
 		}
 	}

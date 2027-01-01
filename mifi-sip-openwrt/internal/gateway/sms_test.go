@@ -116,6 +116,9 @@ func TestIncomingSMSPersistsAcrossClientOfflineAndRestart(t *testing.T) {
 	if string(m.Body) != "new\n中文" || m.Get("X-SIM-Slot") != "1" {
 		t.Fatal("message corrupted or sent via wrong SIM")
 	}
+	if !strings.Contains(m.Get("From"), "123456-SIP-SIM1@") {
+		t.Fatalf("From missing -SIP-SIM1 suffix: %q", m.Get("From"))
+	}
 	if !strings.Contains(m.Get("From"), "@127.0.0.1:25060>") || strings.Contains(m.Get("From"), "e5.local") {
 		t.Fatal("reply/callback address incorrectly uses the authentication realm")
 	}
@@ -239,5 +242,39 @@ func TestFilteredSMSNotQueuedButWatermarkAdvances(t *testing.T) {
 	defer s.mu.Unlock()
 	if len(s.queue.state.Pending) != 2 || len(s.queue.state.Withheld) != 0 {
 		t.Fatal("withheld SMS not re-queued after loosening", s.queue.state)
+	}
+}
+
+func TestSMSDeliveryOffWithholdsAndReenableDelivers(t *testing.T) {
+	s := server(t)
+	defer s.Close()
+	s.Config.Accounts[0].Incoming = true
+	s.Config.Accounts[0].SIM = 0
+	off := false
+	s.Config.SMSDelivery = &off
+	if err := s.OpenInbox(filepath.Join(t.TempDir(), "queue.json")); err != nil {
+		t.Fatal(err)
+	}
+	s.ObserveSMS([]e5.SMS{{ID: 1, Card: 0, Direction: "in", Number: "13800000000", Text: "seed"}})
+	s.ObserveSMS([]e5.SMS{{ID: 2, Card: 0, Direction: "in", Number: "13800000000", Text: "held"}})
+	s.mu.Lock()
+	if len(s.queue.state.Pending) != 0 || len(s.queue.state.Withheld) != 1 || !s.queue.state.Withheld[0].HeldOff {
+		s.mu.Unlock()
+		t.Fatal("SMS delivered while switch off", s.queue.state)
+	}
+	// Held-off SMS must not expire while the switch stays off.
+	s.queue.state.Withheld[0].Created = s.queue.state.Withheld[0].Created.Add(-100 * time.Hour)
+	s.mu.Unlock()
+	s.RetrySMS()
+	cfg := s.Config
+	on := true
+	cfg.SMSDelivery = &on
+	if err := s.ApplyConfig(cfg); err != nil {
+		t.Fatal(err)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len(s.queue.state.Pending) != 1 || s.queue.state.Pending[0].SMS.Text != "held" || len(s.queue.state.Withheld) != 0 {
+		t.Fatal("held SMS not delivered after re-enabling", s.queue.state)
 	}
 }

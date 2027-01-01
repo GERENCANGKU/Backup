@@ -24,7 +24,6 @@ import (
 
 type Runtime struct {
 	Backend       string                 `json:"backend,omitempty"`
-	MediaTrial    bool                   `json:"media_trial,omitempty"`
 	VoiceReady    bool                   `json:"voice_ready"`
 	Calls         []map[string]any       `json:"calls"`
 	Running       bool                   `json:"running"`
@@ -90,7 +89,6 @@ func Publish(path string, s *gateway.Server, running bool) error {
 	state.InternalCalls = s.InternalCalls()
 	if runtime := platform.Detect(); runtime.NativeOwner() {
 		state.Backend = runtime.Backend()
-		state.MediaTrial = s.MediaTrial
 	}
 	if s.Calls != nil {
 		if snapshot, err := s.Calls.Snapshot(); err == nil {
@@ -105,7 +103,7 @@ func Publish(path string, s *gateway.Server, running bool) error {
 func (s Service) Status() map[string]any {
 	now := time.Now()
 	runtime := s.runtime()
-	result := map[string]any{"running": false, "audio_ready": false, "audio_reason": "media_backend_not_validated", "registrations": []gateway.Registration{}, "server_time": now.UTC().Format(time.RFC3339Nano)}
+	result := map[string]any{"running": false, "audio_ready": false, "audio_reason": "media_status_unavailable", "registrations": []gateway.Registration{}, "server_time": now.UTC().Format(time.RFC3339Nano)}
 	result["e5_receiver_mute_supported"] = runtime.E5
 	if raw, err := os.ReadFile(s.StatusPath); err == nil {
 		var r Runtime
@@ -120,7 +118,6 @@ func (s Service) Status() map[string]any {
 			result["internal_calls"] = r.InternalCalls
 			result["sms"] = r.SMS
 			result["backend"] = r.Backend
-			result["media_trial"] = r.MediaTrial
 			if runtime.NativeOwner() {
 				result["voice_ready"] = r.VoiceReady
 				result["calls"] = r.Calls
@@ -287,6 +284,7 @@ func (s Service) Invoke(method string, raw json.RawMessage) (any, error) {
 			SMSFilterBodyMode       *string `json:"sms_filter_body_mode"`
 			SMSFilterBodyPatterns   *string `json:"sms_filter_body_patterns"`
 			SMSFilterIgnoreCase     *bool   `json:"sms_filter_ignore_case"`
+			SMSDelivery             *bool   `json:"sms_delivery"`
 		}
 		if json.Unmarshal(raw, &request) != nil {
 			return nil, errors.New("invalid_request")
@@ -316,6 +314,10 @@ func (s Service) Invoke(method string, raw json.RawMessage) (any, error) {
 			cfg.SMSFilter.IgnoreCase = *request.SMSFilterIgnoreCase
 		}
 		if cfg.SMSFilter != oldFilter {
+			result["restart_required"] = true
+		}
+		if request.SMSDelivery != nil && *request.SMSDelivery != cfg.SMSDeliveryEnabled() {
+			cfg.SMSDelivery = request.SMSDelivery
 			result["restart_required"] = true
 		}
 		cfg.Enabled = request.Enabled

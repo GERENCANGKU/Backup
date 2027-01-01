@@ -17,6 +17,8 @@
 #define pr_fmt(fmt) pr_sprd_fmt("BOARD")""fmt
 
 #include <linux/module.h>
+#include <linux/of.h>
+#include <linux/of_platform.h>
 #include <linux/platform_device.h>
 #include <sound/control.h>
 #include <sound/soc.h>
@@ -147,6 +149,8 @@ static const struct of_device_id vbc_rxpx_codec_sc27xx_of_match[] = {
 };
 /* MU300: no autoload (mu300-audio-dsp loads the stack with its parameters): MODULE_DEVICE_TABLE(of, vbc_rxpx_codec_sc27xx_of_match); */
 
+static struct platform_device *plugin_card;
+
 static int vbc_rxpx_codec_sc27xx_probe(struct platform_device *pdev)
 {
 	int ret;
@@ -157,7 +161,7 @@ static int vbc_rxpx_codec_sc27xx_probe(struct platform_device *pdev)
 
 	asoc_sprd_card_set_ops(&pn_ops);
 
-	ret = asoc_sprd_card_probe(pdev, &card);
+	ret = asoc_sprd_card_probe(pdev, &card, pdev == plugin_card);
 	if (ret) {
 		pr_err("ERR: %s, asoc_sprd_card_probe failed!\n", __func__);
 		goto error;
@@ -208,12 +212,106 @@ static struct platform_driver vbc_rxpx_codec_sc27xx_driver = {
 	.shutdown = sprd_asoc_shutdown,
 };
 
+static bool enable_disabled_card;
+module_param(enable_disabled_card, bool, 0444);
+MODULE_PARM_DESC(enable_disabled_card, "register the MU300 voice card when its DT node is disabled");
+
+static struct device_node *find_disabled_voice_card(void)
+{
+	struct device_node *root, *node, *candidate = NULL;
+	const char *status, *name;
+
+	if (!of_machine_is_compatible("sprd,ums9620"))
+		return NULL;
+	root = of_find_node_by_path("/");
+	if (!root)
+		return NULL;
+
+	for_each_child_of_node(root, node) {
+		if (!of_device_is_compatible(node, "unisoc,vbc-v4-codec-sc2730"))
+			continue;
+		/* Leave a configured card to the ordinary platform probe. */
+		if (of_device_is_available(node))
+			goto ambiguous;
+		if (of_property_read_string(node, "status", &status) ||
+		    strcmp(status, "disabled") ||
+		    of_property_read_string(node, "sprd-audio-card,name", &name) ||
+		    !*name || of_property_present(node, "reg"))
+			continue;
+		if (candidate)
+			goto ambiguous;
+		candidate = of_node_get(node);
+	}
+	of_node_put(root);
+	return candidate;
+
+ambiguous:
+	of_node_put(node);
+	of_node_put(candidate);
+	of_node_put(root);
+	return NULL;
+}
+
+static int register_disabled_card(void)
+{
+	struct platform_device *existing, *pdev;
+	struct device_node *node;
+	int ret = 0;
+
+	node = find_disabled_voice_card();
+	if (!node)
+		return 0;
+
+	existing = of_find_device_by_node(node);
+	if (existing) {
+		put_device(&existing->dev);
+		goto put_node;
+	}
+
+	/* This card has no MMIO resources of its own. Keep the original node
+	 * for DAI links and phandles, without changing the live device tree.
+	 */
+	pdev = platform_device_alloc("mu300-sip-voice-card", PLATFORM_DEVID_NONE);
+	if (!pdev) {
+		ret = -ENOMEM;
+		goto put_node;
+	}
+	device_set_node(&pdev->dev, of_fwnode_handle(of_node_get(node)));
+	/* platform_device_add() may probe synchronously. */
+	plugin_card = pdev;
+	ret = platform_device_add(pdev);
+	if (ret) {
+		plugin_card = NULL;
+		platform_device_put(pdev);
+	}
+
+put_node:
+	of_node_put(node);
+	return ret;
+}
+
 static int __init vbc_rxpx_codec_sc27xx_init(void)
 {
-	return platform_driver_register(&vbc_rxpx_codec_sc27xx_driver);
+	int ret;
+
+	ret = platform_driver_register(&vbc_rxpx_codec_sc27xx_driver);
+	if (ret || !enable_disabled_card)
+		return ret;
+	ret = register_disabled_card();
+	if (ret)
+		platform_driver_unregister(&vbc_rxpx_codec_sc27xx_driver);
+	return ret;
 }
 
 late_initcall_sync(vbc_rxpx_codec_sc27xx_init);
+
+static void __exit vbc_rxpx_codec_sc27xx_exit(void)
+{
+	if (plugin_card)
+		platform_device_unregister(plugin_card);
+	platform_driver_unregister(&vbc_rxpx_codec_sc27xx_driver);
+}
+module_exit(vbc_rxpx_codec_sc27xx_exit);
 
 MODULE_LICENSE("GPL");
 MODULE_DESCRIPTION("ASoC SPRD Sound Card VBC rxpx & Codec Sc27xx");

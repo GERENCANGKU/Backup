@@ -386,6 +386,9 @@ func TestIncomingFromCarriesSIMLabel(t *testing.T) {
 
 func TestStripSIMSuffix(t *testing.T) {
 	cases := map[string]string{
+		"123456789-SIP-SIM1": "123456789",
+		"123456789-SIP-SIM2": "123456789",
+		"+86123456789-sip-sim1": "+86123456789",
 		"123456789-SIM1":    "123456789",
 		"123456789-SIM2":    "123456789",
 		"123456789-sim1":    "123456789",

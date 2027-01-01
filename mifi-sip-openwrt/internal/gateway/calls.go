@@ -999,10 +999,12 @@ func (s *Server) ApplyConfig(c config.Config) error {
 		}
 	}
 	oldFilter := s.Config.SMSFilter
+	oldDelivery := s.Config.SMSDeliveryEnabled()
 	s.Config = c
-	if c.SMSFilter != oldFilter {
+	if c.SMSFilter != oldFilter || c.SMSDeliveryEnabled() != oldDelivery {
 		s.reevaluateWithheldLocked()
 	}
+	s.flushSMSLocked()
 	if !c.Enabled && s.call != nil && s.call.local != nil {
 		s.endLocked(s.call, true)
 	}

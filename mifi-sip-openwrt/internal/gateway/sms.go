@@ -105,7 +105,8 @@ func (s *Server) SubmitSMS(ctx context.Context, receiptID, number, text string, 
 var smsNumber = regexp.MustCompile(`^\+?[0-9]{3,20}$`)
 
 // stripSIMSuffix removes the -1 / -2 card label incomingFrom appends
-// to the caller number (and the legacy -SIM1 / -SIM2 label from older
+// to the caller number, the -SIP-SIM1 / -SIP-SIM2 label on SIP SMS
+// senders, and the legacy -SIM1 / -SIM2 label from older
 // history entries), so callback and SMS reply from the client's
 // history dial the bare number. Only the cellular dial/SMS paths call
 // this; internal extension names are never stripped. A real cellular
@@ -113,7 +114,7 @@ var smsNumber = regexp.MustCompile(`^\+?[0-9]{3,20}$`)
 // label; it is stripped only when the remainder is a valid number.
 func stripSIMSuffix(number string) string {
 	lower := strings.ToLower(number)
-	for _, suffix := range []string{"-sim1", "-sim2"} {
+	for _, suffix := range []string{"-sip-sim1", "-sip-sim2", "-sim1", "-sim2"} {
 		if strings.HasSuffix(lower, suffix) {
 			return number[:len(number)-len(suffix)]
 		}

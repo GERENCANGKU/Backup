@@ -44,6 +44,16 @@ type Config struct {
 	MuteE5Receiver bool      `json:"mute_e5_receiver,omitempty"`
 	Accounts       []Account `json:"accounts"`
 	SMSFilter      SMSFilter `json:"sms_filter,omitempty"`
+	// SMSDelivery gates delivering incoming SMS to SIP clients.
+	// nil means enabled (the default for existing installations).
+	// While disabled, SMS are withheld and delivered after re-enabling.
+	SMSDelivery *bool `json:"sms_delivery,omitempty"`
+}
+
+// SMSDeliveryEnabled reports whether incoming SMS are delivered to
+// SIP clients. Unset means enabled.
+func (c Config) SMSDeliveryEnabled() bool {
+	return c.SMSDelivery == nil || *c.SMSDelivery
 }
 
 func Default() Config {
