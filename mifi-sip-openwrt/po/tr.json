@@ -663,5 +663,9 @@
   "Whitelist: only matches are delivered": "Whitelist: only matches are delivered",
   "Your device slots, connected to SIP 客户端.": "Cihazınızın yuvaları SIP 客户端'a bağlı.",
   "广告": "广告",
-  "退订": "退订"
+  "退订": "退订",
+  "Prefer HD calls": "HD aramaları tercih et",
+  "Prefer 16 kHz call audio when supported. Falls back to 8 kHz automatically.": "Desteklendiğinde 16 kHz arama sesini tercih eder. Gerekirse otomatik olarak 8 kHz kullanır.",
+  "Capture sample rate": "Yakalama örnekleme hızı",
+  "UDP or TCP · Media encryption optional. Always use this gateway as the outbound proxy.": "UDP veya TCP · Medya şifrelemesi isteğe bağlıdır. Giden vekil olarak her zaman bu ağ geçidini kullanın."
 }

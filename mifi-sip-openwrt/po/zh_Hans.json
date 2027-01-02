@@ -663,5 +663,9 @@
   "Whitelist: only matches are delivered": "白名单：仅匹配才投递",
   "Your device slots, connected to SIP 客户端.": "通过 SIP 客户端 使用设备槽位接打电话、收发短信。",
   "广告": "广告",
-  "退订": "退订"
+  "退订": "退订",
+  "Prefer HD calls": "优先高清通话",
+  "Prefer 16 kHz call audio when supported. Falls back to 8 kHz automatically.": "设备和客户端支持时优先使用 16 kHz 通话音频，否则自动回退到 8 kHz。",
+  "Capture sample rate": "采集采样率",
+  "UDP or TCP · Media encryption optional. Always use this gateway as the outbound proxy.": "支持 UDP 或 TCP · 媒体可选加密。请将此网关设为出站代理。"
 }

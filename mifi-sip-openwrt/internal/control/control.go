@@ -278,6 +278,7 @@ func (s Service) Invoke(method string, raw json.RawMessage) (any, error) {
 			Listen                  string  `json:"listen"`
 			Realm                   string  `json:"realm"`
 			AdvertiseIP             string  `json:"advertise_ip"`
+			PreferWideband          *bool   `json:"prefer_wideband"`
 			MuteE5Receiver          *bool   `json:"mute_e5_receiver"`
 			SMSFilterNumberMode     *string `json:"sms_filter_number_mode"`
 			SMSFilterNumberPatterns *string `json:"sms_filter_number_patterns"`
@@ -319,6 +320,9 @@ func (s Service) Invoke(method string, raw json.RawMessage) (any, error) {
 		if request.SMSDelivery != nil && *request.SMSDelivery != cfg.SMSDeliveryEnabled() {
 			cfg.SMSDelivery = request.SMSDelivery
 			result["restart_required"] = true
+		}
+		if request.PreferWideband != nil {
+			cfg.PreferWideband = *request.PreferWideband
 		}
 		cfg.Enabled = request.Enabled
 		cfg.Listen = request.Listen

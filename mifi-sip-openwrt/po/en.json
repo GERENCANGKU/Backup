@@ -663,5 +663,9 @@
   "Whitelist: only matches are delivered": "Whitelist: only matches are delivered",
   "Your device slots, connected to SIP 客户端.": "Your device slots, connected to SIP 客户端.",
   "广告": "广告",
-  "退订": "退订"
+  "退订": "退订",
+  "Prefer HD calls": "Prefer HD calls",
+  "Prefer 16 kHz call audio when supported. Falls back to 8 kHz automatically.": "Prefer 16 kHz call audio when supported. Falls back to 8 kHz automatically.",
+  "Capture sample rate": "Capture sample rate",
+  "UDP or TCP · Media encryption optional. Always use this gateway as the outbound proxy.": "UDP or TCP · Media encryption optional. Always use this gateway as the outbound proxy."
 }

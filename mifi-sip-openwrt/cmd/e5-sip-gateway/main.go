@@ -72,17 +72,21 @@ func run() error {
 		})
 		return nil
 	}
+	voiceRate := 8000
+	if len(os.Args) == 3 && os.Args[2] == "16000" {
+		voiceRate = 16000
+	}
 	if cmd == "voice-play" {
-		return media.RunVoicePlayback(os.Stdin, os.Stdout)
+		return media.RunVoicePlaybackAt(os.Stdin, os.Stdout, voiceRate)
 	}
 	if cmd == "voice-capture" {
-		return media.RunVoiceCapture(os.Stdin, os.Stdout)
+		return media.RunVoiceCaptureAt(os.Stdin, os.Stdout, voiceRate)
 	}
 	if cmd == "mu300-voice-capture" {
 		if !platform.Detect().MU300 {
 			return fmt.Errorf("mu300_audio_board_mismatch")
 		}
-		return media.RunMU300VoiceCapture(os.Stdin, os.Stdout)
+		return media.RunMU300VoiceCaptureAt(os.Stdin, os.Stdout, voiceRate)
 	}
 	if cmd == "voice-main" {
 		return media.RunMainVoice(os.Stdin, os.Stdout)
@@ -142,7 +146,7 @@ func run() error {
 	path := flags.String("config", "/etc/e5-sip/config.json", "Configuration file")
 	status := flags.String("status", "/run/e5-sip/status.json", "Runtime status file")
 	flags.Bool("media-trial", false, "Deprecated compatibility flag; has no effect")
-	audioBundle := flags.String("pro-audio-bundle", "/usr/lib/e5-sip/pro-audio", "Pro audio module bundle directory")
+	audioBundle := flags.String("pro-audio-bundle", "", "Pro audio module bundle directory (auto-selected when empty)")
 	if cmd == "rpc" {
 		if len(os.Args) != 4 || os.Args[2] != "call" {
 			return fmt.Errorf("invalid_rpc_invocation")
@@ -247,7 +251,9 @@ func run() error {
 		inboxName = "pro-sms-delivery.json"
 		if runtime.Pro {
 			manager := proaudio.DefaultManager()
-			manager.Dir = *audioBundle
+			if *audioBundle != "" {
+				manager.Dir = *audioBundle
+			}
 			proAudioReady = manager.Ready
 			if e = manager.Prepare(ctx); e != nil {
 				log.Print("Pro audio unavailable: ", e)
@@ -521,7 +527,7 @@ func rpcMethods() map[string]any {
 		"api_key_edit":   map[string]any{"id": "", "name": "", "scopes": []string{}, "slots": []int{}, "expires": ""},
 		"api_key_update": map[string]any{"id": "", "enabled": false}, "api_key_rotate": map[string]any{"id": ""}, "api_key_delete": map[string]any{"id": ""},
 		"status": map[string]any{}, "config": map[string]any{},
-		"save":    map[string]any{"enabled": false, "listen": "", "realm": "", "advertise_ip": "", "mute_e5_receiver": false, "sms_filter_number_mode": "", "sms_filter_number_patterns": "", "sms_filter_body_mode": "", "sms_filter_body_patterns": "", "sms_filter_ignore_case": false},
+		"save":    map[string]any{"enabled": false, "listen": "", "realm": "", "advertise_ip": "", "mute_e5_receiver": false, "prefer_wideband": false, "sms_filter_number_mode": "", "sms_filter_number_patterns": "", "sms_filter_body_mode": "", "sms_filter_body_patterns": "", "sms_filter_ignore_case": false, "sms_delivery": true},
 		"account": map[string]any{"username": "", "password": "", "enabled": false, "incoming": false, "sim": 0},
 		"delete":  map[string]any{"username": ""}, "service": map[string]any{"action": ""},
 		"provision": map[string]any{"username": "", "origin": "", "companion": ""}, "revoke": map[string]any{"username": ""},

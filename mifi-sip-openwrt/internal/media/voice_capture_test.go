@@ -8,7 +8,9 @@ import (
 	"errors"
 	"io"
 	"reflect"
+	"syscall"
 	"testing"
+	"time"
 )
 
 type captureFixture struct {
@@ -115,5 +117,108 @@ func TestCaptureChildRequiresStartAndOnlyPublishesTransferredSamples(t *testing.
 		if !errors.Is(err, io.EOF) || len(raw) != 4 || int16(binary.LittleEndian.Uint16(raw)) != -400 || int16(binary.LittleEndian.Uint16(raw[2:])) != 1200 {
 			t.Fatal("untransferred samples leaked", raw, err)
 		}
+	}
+}
+
+type rejectedStartCapture struct{ captureFixture }
+
+func (*rejectedStartCapture) Start() error { return errors.New("unsupported PCM start") }
+
+type rejectedReadCapture struct{ captureFixture }
+
+func (*rejectedReadCapture) Read([]int16) (int, error) {
+	return 0, errors.New("unsupported PCM transfer")
+}
+
+func TestWidebandCaptureFallsBackOnConfigureStartOrFirstRead(t *testing.T) {
+	for _, stage := range []string{"configure", "start", "first read"} {
+		t.Run(stage, func(t *testing.T) {
+			var out bytes.Buffer
+			var opened []int
+			rejectedStart := &rejectedStartCapture{}
+			rejectedRead := &rejectedReadCapture{}
+			narrow := &captureFixture{}
+			command := []byte{1, 1}
+			prefix := voiceCaptureReady + "\n" + voiceCaptureReady + "\n8000\n"
+			if stage == "configure" {
+				command = command[:1]
+				prefix = voiceCaptureReady + "\n8000\n"
+			}
+			err := runVoiceCaptureAt(bytes.NewReader(command), &out, 16000, func(rate int) (voicePCMReader, error) {
+				opened = append(opened, rate)
+				if rate == 8000 {
+					return narrow, nil
+				}
+				switch stage {
+				case "configure":
+					return nil, errors.New("unsupported PCM geometry")
+				case "start":
+					return rejectedStart, nil
+				default:
+					return rejectedRead, nil
+				}
+			}, true)
+			if !errors.Is(err, io.EOF) || !reflect.DeepEqual(opened, []int{16000, 8000}) ||
+				!bytes.HasPrefix(out.Bytes(), []byte(prefix)) || out.Len() != len(prefix)+8 ||
+				narrow.started != 1 || narrow.closed != 1 || rejectedStart.closed+rejectedRead.closed != len(command)-1 {
+				t.Fatal(err, opened, narrow, rejectedStart, rejectedRead, out.Bytes())
+			}
+		})
+	}
+}
+
+type probeTimeoutCapture struct {
+	earlyCaptureFixture
+	probed int
+}
+
+func (f *probeTimeoutCapture) ProbeRead([]int16, time.Duration) (int, error) {
+	f.probed++
+	return 0, syscall.ETIMEDOUT
+}
+
+func (f *probeTimeoutCapture) WaitForReadiness(cancelFd int) (bool, error) {
+	var b [1]byte
+	_, err := syscall.Read(cancelFd, b[:])
+	return true, err
+}
+
+func TestWidebandCaptureFallsBackOnProbeTimeout(t *testing.T) {
+	var out bytes.Buffer
+	var opened []int
+	stalled := &probeTimeoutCapture{}
+	narrow := &captureFixture{}
+	err := runVoiceCaptureAt(bytes.NewReader([]byte{captureCmdStart, captureCmdStart}), &out, 16000, func(rate int) (voicePCMReader, error) {
+		opened = append(opened, rate)
+		if rate == 16000 {
+			return stalled, nil
+		}
+		return narrow, nil
+	}, true)
+	prefix := voiceCaptureReady + "\n" + voiceCaptureReady + "\n8000\n"
+	if !errors.Is(err, io.EOF) || !reflect.DeepEqual(opened, []int{16000, 8000}) ||
+		stalled.probed != 1 || stalled.closed != 1 || narrow.started != 1 ||
+		!bytes.HasPrefix(out.Bytes(), []byte(prefix)) || out.Len() != len(prefix)+8 {
+		t.Fatal(err, opened, stalled, narrow, out.Bytes())
+	}
+}
+
+func TestEarlyMediaWidebandCaptureFallsBackAfterCallActive(t *testing.T) {
+	var out bytes.Buffer
+	var opened []int
+	stalled := &probeTimeoutCapture{}
+	narrow := &earlyCaptureFixture{}
+	err := runVoiceCaptureAt(bytes.NewReader([]byte{captureCmdStartEarly, captureCmdEarlyActive}), &out, 16000, func(rate int) (voicePCMReader, error) {
+		opened = append(opened, rate)
+		if rate == 16000 {
+			return stalled, nil
+		}
+		return narrow, nil
+	}, true)
+	prefix := voiceCaptureReady + "\n16000\n" + voiceCaptureStarted + "\n"
+	if !errors.Is(err, io.EOF) || !reflect.DeepEqual(opened, []int{16000, 8000}) ||
+		stalled.probed != 1 || stalled.closed != 1 || !narrow.waiting || narrow.started != 1 || narrow.closed != 1 ||
+		!bytes.HasPrefix(out.Bytes(), []byte(prefix)) || out.Len() != len(prefix)+8 {
+		t.Fatal(err, opened, stalled, narrow, out.Bytes())
 	}
 }

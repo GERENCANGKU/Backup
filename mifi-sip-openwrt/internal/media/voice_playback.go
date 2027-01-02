@@ -23,12 +23,20 @@ type voicePCMWriter interface {
 // The gateway owns routing and lifecycle. Killing the child also closes PCM if
 // a kernel ioctl blocks, without stranding the gateway's cleanup goroutine.
 func RunVoicePlayback(input io.Reader, ready io.Writer) error {
-	return runVoicePlayback(input, ready, func() (voicePCMWriter, error) {
-		return voicepcm.OpenVoiceInject()
+	return RunVoicePlaybackAt(input, ready, 8000)
+}
+
+func RunVoicePlaybackAt(input io.Reader, ready io.Writer, rate int) error {
+	return runVoicePlaybackAt(input, ready, rate, func() (voicePCMWriter, error) {
+		return voicepcm.OpenVoiceInjectAt(uint32(rate))
 	})
 }
 
 func runVoicePlayback(input io.Reader, ready io.Writer, open func() (voicePCMWriter, error)) error {
+	return runVoicePlaybackAt(input, ready, 8000, open)
+}
+
+func runVoicePlaybackAt(input io.Reader, ready io.Writer, rate int, open func() (voicePCMWriter, error)) error {
 	writer, err := open()
 	if err != nil {
 		return err
@@ -38,7 +46,7 @@ func runVoicePlayback(input io.Reader, ready io.Writer, open func() (voicePCMWri
 	if _, err = fmt.Fprintln(ready, voicePlaybackReady); err != nil {
 		return err
 	}
-	raw := make([]byte, 320)
+	raw := make([]byte, 2*rate/50)
 	var pendingReference []int16
 	for {
 		n, err := io.ReadFull(input, raw)
@@ -48,13 +56,13 @@ func runVoicePlayback(input io.Reader, ready io.Writer, open func() (voicePCMWri
 			}
 			return errors.New("incomplete_voice_pcm_frame")
 		}
-		frame := make([]int16, 160)
+		frame := make([]int16, rate/50)
 		for i := range frame {
 			frame[i] = int16(binary.LittleEndian.Uint16(raw[i*2:]))
 		}
 		// The reference accumulates/resamples frames and blocks on the DSP.
 		// Do not pace it using another wall-clock timer.
-		pendingReference = append(pendingReference, frame...)
+		pendingReference = append(pendingReference, ConvertPCMRate(frame, rate, 8000)...)
 		xruns := writer.XRuns()
 		wrote, err := writer.Write(frame)
 		if err != nil {
@@ -67,8 +75,12 @@ func runVoicePlayback(input io.Reader, ready io.Writer, open func() (voicePCMWri
 			}
 		} else if wrote {
 			// Acknowledge accepted PCM, not network enqueue or pipe write time.
-			if err = writePlaybackEvent(ready, 'P', pendingReference); err != nil {
-				return err
+			for len(pendingReference) > 0 {
+				chunk := min(len(pendingReference), 320)
+				if err = writePlaybackEvent(ready, 'P', pendingReference[:chunk]); err != nil {
+					return err
+				}
+				pendingReference = pendingReference[chunk:]
 			}
 			pendingReference = nil
 		}

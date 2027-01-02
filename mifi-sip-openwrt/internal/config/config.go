@@ -41,6 +41,7 @@ type Config struct {
 	AdvertiseIP    string    `json:"advertise_ip"`
 	Realm          string    `json:"realm"`
 	VoiceStatus    string    `json:"voice_status"`
+	PreferWideband bool      `json:"prefer_wideband,omitempty"`
 	MuteE5Receiver bool      `json:"mute_e5_receiver,omitempty"`
 	Accounts       []Account `json:"accounts"`
 	SMSFilter      SMSFilter `json:"sms_filter,omitempty"`
